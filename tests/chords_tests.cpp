@@ -1146,6 +1146,10 @@ private slots:
             return label ? label->property("text").toString() : QString();
         };
         auto button = [&](const QString &name) { return window->findChild<QObject *>(name); };
+        auto keyIn = [&](const QString &keyboard, const QString &token) {
+            auto *pad = find(keyboard);
+            return pad ? item(pad, "key_" + token) : nullptr;
+        };
         auto search = [&](const QString &query, const QString &expectId) {
             QTest::keyClick(window, Qt::Key_Slash);
             QTest::qWait(30);
@@ -1174,6 +1178,40 @@ private slots:
         auto *saveLabel = saveItem->property("contentItem").value<QQuickItem *>();
         QCOMPARE(saveLabel->property("color").value<QColor>(), theme.accentForeground());
         QCOMPARE(window->color(), theme.background());
+
+        // The on-screen keyboard previews the chord and selects keys by click:
+        // modifiers toggle, a regular key replaces the main key.
+        auto *detailKeyboard = find("detailKeyboard");
+        QVERIFY(detailKeyboard);
+        QCOMPARE(detailKeyboard->property("keys").toString(), QString("SUPER + RETURN"));
+        QVERIFY(keyIn("detailKeyboard", "SUPER") && keyIn("detailKeyboard", "SUPER")->property("active").toBool());
+        QVERIFY(keyIn("detailKeyboard", "RETURN") && keyIn("detailKeyboard", "RETURN")->property("active").toBool());
+        QVERIFY(keyIn("detailKeyboard", "K") && !keyIn("detailKeyboard", "K")->property("active").toBool());
+        clickItem(window, keyIn("detailKeyboard", "SHIFT"));
+        QTRY_COMPARE(fieldText("keysField"), QString("SUPER + SHIFT + RETURN"));
+        QCOMPARE(bindingById(backend, QStringLiteral("b0")).value("keys").toString(), QString("SUPER + SHIFT + RETURN"));
+        QTRY_VERIFY(keyIn("detailKeyboard", "SHIFT")->property("active").toBool());
+        clickItem(window, keyIn("detailKeyboard", "K"));
+        QTRY_COMPARE(fieldText("keysField"), QString("SUPER + SHIFT + K"));
+        QCOMPARE(bindingById(backend, QStringLiteral("b0")).value("keys").toString(), QString("SUPER + SHIFT + K"));
+        QTRY_VERIFY(keyIn("detailKeyboard", "K")->property("active").toBool());
+        clickItem(window, keyIn("detailKeyboard", "SUPER"));
+        QTRY_COMPARE(fieldText("keysField"), QString("SHIFT + K"));
+        QCOMPARE(bindingById(backend, QStringLiteral("b0")).value("keys").toString(), QString("SHIFT + K"));
+        clickItem(window, keyIn("detailKeyboard", "CTRL"));
+        QTRY_COMPARE(fieldText("keysField"), QString("CTRL + SHIFT + K"));
+        QCOMPARE(bindingById(backend, QStringLiteral("b0")).value("keys").toString(), QString("CTRL + SHIFT + K"));
+        clickItem(window, keyIn("detailKeyboard", "SHIFT"));
+        QTRY_COMPARE(fieldText("keysField"), QString("CTRL + K"));
+        QCOMPARE(bindingById(backend, QStringLiteral("b0")).value("keys").toString(), QString("CTRL + K"));
+        QVERIFY(!keyIn("detailKeyboard", "SHIFT")->property("active").toBool());
+        QTest::keyClick(window, Qt::Key_R);
+        QTRY_COMPARE(fieldText("keysField"), QString("SUPER + RETURN"));
+        QCOMPARE(badge(), QString("Default"));
+        QVERIFY(!backend.dirty());
+        QVERIFY(keyIn("detailKeyboard", "SUPER")->property("active").toBool());
+        QVERIFY(keyIn("detailKeyboard", "RETURN")->property("active").toBool());
+        QVERIFY(!keyIn("detailKeyboard", "K")->property("active").toBool());
 
         // Arrow keys walk the sorted list: the second Terminal is next.
         QTest::keyClick(window, Qt::Key_Down);
@@ -1466,9 +1504,22 @@ private slots:
         QTRY_VERIFY(!find("newPanel")->isVisible());
         QCOMPARE(backend.bindings().size(), 15);
 
-        // Cancel returns to the selected binding without adding anything.
+        // The draft has the same clickable keyboard.
         QTest::keyClick(window, Qt::Key_N);
         QTRY_VERIFY(find("newPanel")->isVisible());
+        clickItem(window, keyIn("draftKeyboard", "SUPER"));
+        clickItem(window, keyIn("draftKeyboard", "K"));
+        QTRY_COMPARE(fieldText("draftKeys"), QString("SUPER + K"));
+        QVERIFY(keyIn("draftKeyboard", "SUPER")->property("active").toBool());
+        QVERIFY(keyIn("draftKeyboard", "K")->property("active").toBool());
+
+        // Cancel returns to the selected binding without adding anything.
+        auto *draftScroll = find("draftScroll");
+        auto *draftFlick = draftScroll ? draftScroll->property("contentItem").value<QQuickItem *>() : nullptr;
+        QVERIFY(draftFlick);
+        draftFlick->setProperty("contentY", std::max(0.0, draftFlick->property("contentHeight").toReal()
+                                                             - draftFlick->height()));
+        QTest::qWait(40);
         clickItem(window, find("draftCancel"));
         QTRY_VERIFY(!find("newPanel")->isVisible());
         QCOMPARE(backend.bindings().size(), 15);

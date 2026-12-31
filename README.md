@@ -19,6 +19,9 @@ retry or undo the save.
 - Edit a shortcut, name or command, or record a new shortcut. Conflicting
   shortcuts are called out inline; assigning one replaces the bindings already
   using it.
+- Preview the shortcut on an on-screen keyboard that highlights the keys in
+  use. Click its keys to pick a shortcut directly: modifier keys toggle and
+  any other key becomes the main key while keeping the held modifiers.
 - Add a binding with the **New binding** button or `N`.
 - Remove a binding with `Delete` and restore a modified or removed binding
   with `R`.

@@ -6,6 +6,8 @@
         <file alias="ChordCaps.qml">ChordCaps.qml</file>
         <file alias="FilterTab.qml">FilterTab.qml</file>
         <file alias="KeyCap.qml">KeyCap.qml</file>
+        <file alias="KeyboardKey.qml">KeyboardKey.qml</file>
+        <file alias="KeyboardPreview.qml">KeyboardPreview.qml</file>
         <file alias="keycode.js">keycode.js</file>
         <file alias="keylabels.js">keylabels.js</file>
         <file alias="scanner.lua">scanner.lua</file>

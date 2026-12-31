@@ -42,7 +42,7 @@ function tokens(keys) {
     var text = String(keys || "").trim()
     if (text === "")
         return []
-    var parts = text.split(" + ")
+    var parts = text.split(/\s*\+\s*/)
     var result = []
     for (var i = 0; i < parts.length; ++i) {
         var part = parts[i].trim()
@@ -88,4 +88,51 @@ function chordLabel(keys) {
     for (var i = 0; i < list.length; ++i)
         labels.push(keyLabel(list[i]))
     return labels.join(" + ")
+}
+
+var modifierOrder = ["SUPER", "CTRL", "ALT", "SHIFT"]
+
+// Split a chord into modifiers and its main key. Unknown extra tokens collapse
+// to the last one, matching how the editor treats an unfinished chord.
+function splitChord(keys) {
+    var list = tokens(keys)
+    var held = {}
+    var mainKey = ""
+    for (var i = 0; i < list.length; ++i) {
+        var upper = list[i].toUpperCase()
+        if (modifiers.hasOwnProperty(upper))
+            held[upper] = true
+        else
+            mainKey = list[i]
+    }
+    return { mods: held, key: mainKey }
+}
+
+function chordFromParts(mods, mainKey) {
+    var parts = []
+    for (var i = 0; i < modifierOrder.length; ++i) {
+        if (mods[modifierOrder[i]])
+            parts.push(modifierOrder[i])
+    }
+    if (mainKey !== "")
+        parts.push(mainKey)
+    return parts.join(" + ")
+}
+
+// Pressing a key on the on-screen keyboard toggles a modifier or replaces the
+// main key while keeping the modifiers already held.
+function pressKey(keys, token) {
+    var pressed = String(token || "")
+    if (pressed === "")
+        return String(keys || "")
+    var upper = pressed.toUpperCase()
+    var parts = splitChord(keys)
+    if (modifiers.hasOwnProperty(upper)) {
+        if (parts.mods[upper])
+            delete parts.mods[upper]
+        else
+            parts.mods[upper] = true
+        return chordFromParts(parts.mods, parts.key)
+    }
+    return chordFromParts(parts.mods, pressed)
 }

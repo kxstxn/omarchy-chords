@@ -748,6 +748,30 @@ ApplicationWindow {
         return qsTr("Already used by %1. Press the same shortcut again to replace it, or Esc to cancel.").arg(names.join(", "))
     }
 
+    // Clicking the on-screen keyboard builds the chord directly. Valid
+    // detail chords commit at once; partial ones stay in the field so the
+    // next click can finish them.
+    function applyKeyboardChord(target, chord) {
+        if (chord === "")
+            return
+        if (target === "draft") {
+            if (!win.draftOpen)
+                return
+            draftKeysField.text = chord
+            win.draftConflicts = backend.conflicts(chord, "")
+            backend.clearEditError()
+            return
+        }
+        if (!win.hasSelection || win.current.state === "removed"
+                || win.current.actionKind === "opaque" || backend.scanning)
+            return
+        detailKeysField.text = chord
+        win.updateDetailConflicts(win.findBinding(win.loadedId))
+        backend.clearEditError()
+        if (backend.validateKeys(chord) === "")
+            win.commitKeys(false)
+    }
+
     function conflictText(list) {
         if (!list || list.length === 0)
             return ""
@@ -1472,6 +1496,7 @@ ApplicationWindow {
 
                 ScrollView {
                     id: detailScroll
+                    objectName: "detailScroll"
                     anchors.fill: parent
                     clip: true
                     contentWidth: availableWidth
@@ -1645,6 +1670,18 @@ ApplicationWindow {
                                         keys: win.current.keys
                                         pixelSize: 18
                                     }
+                                    KeyboardPreview {
+                                        objectName: "detailKeyboard"
+                                        Layout.fillWidth: true
+                                        keys: win.recording && win.recordingTarget === "detail"
+                                              ? win.recorderPreview : detailKeysField.text
+                                        interactive: !win.recording && win.current.actionKind !== "opaque"
+                                                     && win.current.state !== "removed" && !backend.scanning
+                                        onChordPicked: function(chord) {
+                                            if (!win.recording)
+                                                win.applyKeyboardChord("detail", chord)
+                                        }
+                                    }
                                     RowLayout {
                                         spacing: 8
                                         AppButton {
@@ -1760,7 +1797,7 @@ ApplicationWindow {
                                     }
                                     Label {
                                         Layout.fillWidth: true
-                                        text: qsTr("Type keys like SUPER + F, or use the recorder. Hyprland may take its own combinations before Chords sees them, so type those here.")
+                                        text: qsTr("Type keys like SUPER + F, use the recorder, or click the keyboard. Hyprland may take its own combinations before Chords sees them, so type those here.")
                                         color: win.mutedColor
                                         font.pixelSize: 12
                                         wrapMode: Text.Wrap
@@ -1908,6 +1945,7 @@ ApplicationWindow {
 
                 ScrollView {
                     id: draftScroll
+                    objectName: "draftScroll"
                     anchors.fill: parent
                     clip: true
                     contentWidth: availableWidth
@@ -2063,6 +2101,17 @@ ApplicationWindow {
                                             }
                                         }
                                     }
+                                    KeyboardPreview {
+                                        objectName: "draftKeyboard"
+                                        Layout.fillWidth: true
+                                        keys: win.recording && win.recordingTarget === "draft"
+                                              ? win.recorderPreview : draftKeysField.text
+                                        interactive: !win.recording && !backend.scanning
+                                        onChordPicked: function(chord) {
+                                            if (!win.recording)
+                                                win.applyKeyboardChord("draft", chord)
+                                        }
+                                    }
                                     AppField {
                                         id: draftKeysField
                                         objectName: "draftKeys"
@@ -2094,7 +2143,7 @@ ApplicationWindow {
                                     }
                                     Label {
                                         Layout.fillWidth: true
-                                        text: qsTr("Type keys like SUPER + SHIFT + K, or use the recorder. Hyprland may take its own combinations before Chords sees them, so type those here.")
+                                        text: qsTr("Type keys like SUPER + SHIFT + K, use the recorder, or click the keyboard. Hyprland may take its own combinations before Chords sees them, so type those here.")
                                         color: win.mutedColor
                                         font.pixelSize: 12
                                         wrapMode: Text.Wrap
