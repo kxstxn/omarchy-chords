@@ -139,6 +139,7 @@ private:
     void resetTransientErrors();
 
     static QString canonicalKeys(const QString &keys);
+    static QString normalizeDisplayKey(const QString &keys);
     static bool parseChord(const QString &input, QString *canonical, QString *errorCode);
     static bool sameBinding(const Binding &left, const Binding &right);
     static bool sameSet(const QList<Binding> &left, const QList<Binding> &right);

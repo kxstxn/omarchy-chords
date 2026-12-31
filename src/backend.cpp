@@ -405,6 +405,18 @@ QString Backend::canonicalKeys(const QString &keys) {
     return parseChord(keys, &canonical, nullptr) ? canonical : keys.trimmed();
 }
 
+// Hyprland remembers the key chord exactly as it was written and compares
+// hl.unbind keys after only removing whitespace and lowercasing. Modifier
+// order matters there, unlike in Chords' canonical display order.
+QString Backend::normalizeDisplayKey(const QString &keys) {
+    QString normalized;
+    normalized.reserve(keys.size());
+    for (const QChar ch : keys)
+        if (!ch.isSpace())
+            normalized.append(ch.toLower());
+    return normalized;
+}
+
 QString Backend::validateKeys(const QString &keys) const {
     QString canonical, error;
     if (!parseChord(keys, &canonical, &error))
@@ -947,9 +959,9 @@ void Backend::applyScan(const QJsonObject &root, bool) {
         if (op.bind) {
             base.append(bindingFromOp(op));
         } else {
-            const QString chord = canonicalKeys(op.keys);
+            const QString key = normalizeDisplayKey(op.keys);
             for (int i = base.size() - 1; i >= 0; --i)
-                if (canonicalKeys(base.at(i).keys) == chord)
+                if (normalizeDisplayKey(base.at(i).keys) == key)
                     base.removeAt(i);
         }
     }
@@ -962,9 +974,9 @@ void Backend::applyScan(const QJsonObject &root, bool) {
         if (!op.managed)
             continue;
         if (!op.bind) {
-            const QString chord = canonicalKeys(op.keys);
+            const QString key = normalizeDisplayKey(op.keys);
             for (int i = target.size() - 1; i >= 0; --i)
-                if (canonicalKeys(target.at(i).keys) == chord)
+                if (normalizeDisplayKey(target.at(i).keys) == key)
                     target.removeAt(i);
             continue;
         }
@@ -1139,7 +1151,15 @@ QString Backend::generateBlock(QString *problem) const {
             }
         }
         QStringList lines;
-        lines << QStringLiteral("hl.unbind(%1)").arg(luaQuote(chord));
+        QStringList unbinds;
+        for (const Binding &binding : base) {
+            if (!unbinds.contains(binding.keys))
+                unbinds << binding.keys;
+        }
+        if (unbinds.isEmpty())
+            unbinds << chord;
+        for (const QString &keys : unbinds)
+            lines << QStringLiteral("hl.unbind(%1)").arg(luaQuote(keys));
         for (const Binding &binding : wanted) {
             const QString expression = actionExpression(binding);
             if (expression.isEmpty())

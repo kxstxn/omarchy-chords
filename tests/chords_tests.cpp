@@ -642,6 +642,98 @@ private slots:
         QTRY_VERIFY(lines(w.calls()) >= 4);
     }
 
+    void rawModifierOrderIsUnboundForEveryBaseSpelling() {
+        World w;
+        QVERIFY(w.setUp());
+        QFile defaults(w.omarchy + "/default/hypr/bindings.lua");
+        QVERIFY(defaults.open(QIODevice::Append));
+        defaults.write("\no.bind(\"SUPER + SHIFT + ALT + B\", \"Raw B1\", \"true\")\n"
+                       "o.bind(\"SUPER + ALT + SHIFT + B\", \"Raw B2\", \"true\")\n"
+                       "o.bind(\"SUPER + SHIFT + ALT + C\", \"Raw C\", \"true\")\n"
+                       "o.bind(\"SUPER + SHIFT + CTRL + A\", \"Raw A\", \"true\")\n"
+                       "o.bind(\"CTRL + SUPER + XF86TouchpadToggle\", \"Touchpad\", \"true\")\n");
+        defaults.close();
+
+        Backend backend(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(backend);
+        const QString rawB1 = idFor(backend, "Raw B1");
+        const QString rawB2 = idFor(backend, "Raw B2");
+        const QString rawC = idFor(backend, "Raw C");
+        const QString rawA = idFor(backend, "Raw A");
+        const QString touchpad = idFor(backend, "Touchpad");
+        QVERIFY(!rawB1.isEmpty() && !rawB2.isEmpty() && !rawC.isEmpty() && !rawA.isEmpty() && !touchpad.isEmpty());
+        QCOMPARE(bindingById(backend, rawB1).value("keys").toString(), QString("SUPER + SHIFT + ALT + B"));
+        QCOMPARE(stateOf(backend, rawC), QString("default"));
+
+        QVERIFY(backend.removeBinding(rawB1));
+        QVERIFY(backend.removeBinding(rawB2));
+        QVERIFY(backend.changeDescription(rawC, "Raw C changed"));
+        QVERIFY(backend.changeKeys(rawA, "SUPER + SHIFT + CTRL + Z"));
+        QVERIFY(backend.removeBinding(touchpad));
+        backend.save();
+        QCOMPARE(backend.saveError(), QString());
+
+        const QString text = QString::fromUtf8(readAll(w.bindingsFile()));
+        QVERIFY(text.contains("hl.unbind(\"SUPER + SHIFT + ALT + B\")\n"));
+        QVERIFY(text.contains("hl.unbind(\"SUPER + ALT + SHIFT + B\")\n"));
+        QVERIFY(!text.contains("o.bind(\"SUPER + SHIFT + ALT + B\""));
+        QVERIFY(text.contains("hl.unbind(\"SUPER + SHIFT + ALT + C\")\n"));
+        QVERIFY(text.contains("o.bind(\"SUPER + ALT + SHIFT + C\", \"Raw C changed\""));
+        QVERIFY(text.contains("hl.unbind(\"SUPER + SHIFT + CTRL + A\")\n"));
+        QVERIFY(!text.contains("hl.unbind(\"SUPER + CTRL + SHIFT + A\")\n"));
+        QVERIFY(text.contains("hl.unbind(\"SUPER + CTRL + SHIFT + Z\")\n"));
+        QVERIFY(text.contains("o.bind(\"SUPER + CTRL + SHIFT + Z\", \"Raw A\""));
+        QVERIFY(text.contains("hl.unbind(\"CTRL + SUPER + XF86TouchpadToggle\")\n"));
+        QVERIFY(!text.contains("hl.unbind(\"SUPER + CTRL + XF86TouchpadToggle\")\n"));
+
+        Backend second(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(second);
+        QCOMPARE(stateOf(second, rawB1), QString("removed"));
+        QCOMPARE(stateOf(second, rawB2), QString("removed"));
+        QCOMPARE(stateOf(second, rawC), QString("modified"));
+        QCOMPARE(bindingById(second, rawC).value("keys").toString(), QString("SUPER + ALT + SHIFT + C"));
+        QCOMPARE(stateOf(second, rawA), QString("modified"));
+        QCOMPARE(bindingById(second, rawA).value("keys").toString(), QString("SUPER + CTRL + SHIFT + Z"));
+        QCOMPARE(stateOf(second, touchpad), QString("removed"));
+    }
+
+    void unbindMatchingFollowsHyprlandDisplayKey() {
+        World w;
+        QVERIFY(w.setUp());
+        QFile defaults(w.omarchy + "/default/hypr/bindings.lua");
+        QVERIFY(defaults.open(QIODevice::Append));
+        defaults.write("\no.bind(\"SUPER + SHIFT + ALT + D\", \"Keep me\", \"true\")\n"
+                       "o.bind(\"SUPER + SHIFT + ALT + E\", \"Unbind me\", \"true\")\n"
+                       "o.bind(\"SUPER + SHIFT + ALT + F\", \"Managed keep\", \"true\")\n"
+                       "o.bind(\"SUPER + SHIFT + ALT + G\", \"Managed unbind\", \"true\")\n");
+        defaults.close();
+
+        const QByteArray original = readAll(w.bindingsFile());
+        const QString contents = QString::fromUtf8(original)
+                                 + "hl.unbind(\"SUPER + ALT + SHIFT + D\")\n"
+                                 + "hl.unbind(\"super+shift+alt+e\")\n"
+                                 + kStart + "\n"
+                                 + "hl.unbind(\"SUPER + ALT + SHIFT + F\")\n"
+                                 + "hl.unbind(\"super+shift+alt+g\")\n"
+                                 + kEnd + "\n";
+        QVERIFY(write(w.bindingsFile(), contents.toUtf8()));
+
+        Backend backend(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(backend);
+
+        // Different modifier order does not match in Hyprland, so the binding stays.
+        const QString keep = idFor(backend, "Keep me");
+        QVERIFY(!keep.isEmpty());
+        QCOMPARE(stateOf(backend, keep), QString("default"));
+        QVERIFY(idFor(backend, "Unbind me").isEmpty());
+        const QString managedKeep = idFor(backend, "Managed keep");
+        QVERIFY(!managedKeep.isEmpty());
+        QCOMPARE(stateOf(backend, managedKeep), QString("default"));
+        const QString managedUnbind = idFor(backend, "Managed unbind");
+        QVERIFY(!managedUnbind.isEmpty());
+        QCOMPARE(stateOf(backend, managedUnbind), QString("removed"));
+    }
+
     void movingAddingAndResetWritesADiffBlock() {
         World w;
         QVERIFY(w.setUp());
