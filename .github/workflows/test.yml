@@ -27,7 +27,7 @@ jobs:
         # The package lives in omarchy-pkgs, so its PKGBUILD is the one list of what the app needs and CI reads it rather than keeping a copy.
         # Until that recipe lands, fall back to the same dependencies so pushes stay testable.
         run: |
-          pkgbuild_url="https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD"
+          pkgbuild_url="https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/chords/PKGBUILD"
           if curl -fsSL "$pkgbuild_url" -o "$RUNNER_TEMP/PKGBUILD"; then
             source "$RUNNER_TEMP/PKGBUILD"
             deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
