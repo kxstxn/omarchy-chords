@@ -1273,6 +1273,39 @@ private slots:
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
         QTRY_VERIFY(!backend.dirty());
 
+        // Typing in a field is pending work: Save enables at once and clicking
+        // it commits the field and writes the file without pressing Return.
+        const QString fullId = idFor(backend, "Full screen");
+        QVERIFY(search("Full screen", fullId));
+        QTest::keyClick(window, Qt::Key_Tab); // search
+        QTest::keyClick(window, Qt::Key_Tab); // keysField
+        QTest::keyClick(window, Qt::Key_Tab); // nameField
+        QVERIFY(focused("nameField"));
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        typeText(window, "Saved by button");
+        QTRY_VERIFY(button("saveButton")->property("enabled").toBool());
+        QCOMPARE(find("dirtyLabel")->isVisible(), true);
+        clickItem(window, find("saveButton"));
+        QTRY_VERIFY(!backend.dirty());
+        QVERIFY(!button("saveButton")->property("enabled").toBool());
+        QCOMPARE(title(), QString("Saved by button"));
+        QVERIFY(QString::fromUtf8(readAll(world.bindingsFile())).contains("Saved by button"));
+        QTest::keyClick(window, Qt::Key_Escape); // leave the field for window shortcuts
+
+        // A filled draft can be saved with the header Save button too.
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(find("newPanel")->isVisible());
+        typeText(window, "super+alt+j");
+        QTest::keyClick(window, Qt::Key_Return);
+        typeText(window, "From draft button");
+        QTest::keyClick(window, Qt::Key_Return);
+        typeText(window, "true");
+        QTRY_VERIFY(button("saveButton")->property("enabled").toBool());
+        clickItem(window, find("saveButton"));
+        QTRY_VERIFY(!find("newPanel")->isVisible());
+        QTRY_VERIFY(!backend.dirty());
+        QVERIFY(QString::fromUtf8(readAll(world.bindingsFile())).contains("From draft button"));
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

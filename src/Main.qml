@@ -66,6 +66,30 @@ ApplicationWindow {
     readonly property int allCount: backend.bindings.length
     readonly property int changedCount: backend.changeCount
 
+    // Fields only reach the backend when they are committed (Enter, leaving
+    // the field, or Save). While the text is still pending, Save and the
+    // unsaved label must already see it as work to do.
+    readonly property bool draftHasContent: win.draftOpen
+        && (draftKeysField.text !== "" || draftNameField.text !== "" || draftCommandField.text !== "")
+    readonly property bool hasPendingEdit: {
+        if (backend.scanning)
+            return false
+        if (win.draftOpen)
+            return win.draftHasContent
+        let binding = win.current
+        if (binding.id === "" || binding.state === "removed")
+            return false
+        if (binding.actionKind !== "opaque") {
+            if (detailNameField.text.trim() !== binding.description)
+                return true
+            if (backend.normalizeKeys(detailKeysField.text) !== binding.keys)
+                return true
+        }
+        if (binding.actionKind === "exec" && detailCommandField.text.trim() !== binding.action)
+            return true
+        return false
+    }
+
     property int fieldFocusCount: 0
 
     function noteFieldFocus(active) {
@@ -331,13 +355,23 @@ ApplicationWindow {
     function saveNow() {
         if (backend.scanning || backend.saving)
             return
-        if (!win.commitPendingFields())
+        if (win.draftOpen) {
+            if (win.draftHasContent) {
+                if (!win.addDraft())
+                    return
+            } else if (!win.commitPendingFields()) {
+                return
+            }
+        } else if (!win.commitPendingFields()) {
+            return
+        }
+        if (!backend.dirty)
             return
         backend.save()
     }
 
     function quitRequested() {
-        if (backend.dirty)
+        if (backend.dirty || win.hasPendingEdit)
             quitDialog.open()
         else
             Qt.quit()
@@ -403,10 +437,10 @@ ApplicationWindow {
 
     function addDraft() {
         if (!win.draftOpen)
-            return
+            return false
         let id = backend.addBinding(draftKeysField.text, draftNameField.text, draftCommandField.text)
         if (id === "")
-            return
+            return false
         win.recording = false
         win.recordingTarget = ""
         win.recorderPreview = ""
@@ -422,6 +456,7 @@ ApplicationWindow {
             listView.currentIndex = pos
             listView.positionViewAtIndex(pos, ListView.Contain)
         }
+        return true
     }
 
     function removeSelected() {
@@ -667,7 +702,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+Z"; enabled: win.canSingleKey; onActivated: backend.redo() }
 
     onClosing: function(close) {
-        if (backend.dirty && !win.allowClose) {
+        if ((backend.dirty || win.hasPendingEdit) && !win.allowClose) {
             close.accepted = false
             quitDialog.open()
         }
@@ -751,7 +786,7 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 Label {
                     objectName: "dirtyLabel"
-                    visible: backend.dirty && !backend.scanning
+                    visible: (backend.dirty || win.hasPendingEdit) && !backend.scanning
                     text: qsTr("Unsaved changes")
                     color: theme.accent
                     font.pixelSize: 12
@@ -792,7 +827,7 @@ ApplicationWindow {
                     compact: true
                     primary: true
                     text: qsTr("Save")
-                    enabled: backend.dirty && !backend.scanning && !backend.saving
+                    enabled: (backend.dirty || win.hasPendingEdit) && !backend.scanning && !backend.saving
                     onClicked: win.saveNow()
                 }
             AppButton {
