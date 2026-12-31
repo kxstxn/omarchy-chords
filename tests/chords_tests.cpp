@@ -1184,6 +1184,18 @@ private slots:
             return label ? label->property("text").toString() : QString();
         };
         auto button = [&](const QString &name) { return window->findChild<QObject *>(name); };
+        auto openMenu = [&](const QString &picker, const QString &menuName) {
+            clickItem(window, find(picker));
+            QElapsedTimer wait;
+            wait.start();
+            while (wait.elapsed() < 5000) {
+                auto *popup = window->findChild<QObject *>(menuName);
+                if (popup && popup->property("opened").toBool())
+                    return true;
+                QTest::qWait(10);
+            }
+            return false;
+        };
         auto keyIn = [&](const QString &keyboard, const QString &token) {
             auto *pad = find(keyboard);
             return pad ? item(pad, "key_" + token) : nullptr;
@@ -1601,7 +1613,7 @@ private slots:
 
         // Folders: create, filter, rename and delete them through the menus and dialogs.
         const auto beforeFolders = backend.bindings().length();
-        clickItem(window, find("folderMenu"));
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
         QTRY_VERIFY(find("newFolderButton") && find("newFolderButton")->isVisible());
         clickItem(window, find("newFolderButton"));
         QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
@@ -1616,7 +1628,7 @@ private slots:
 
         // Move a binding into the folder from its detail view, then filter by it.
         QTest::qWait(100);
-        clickItem(window, find("folderMenu"));
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
         QTRY_VERIFY(find("folder_all") && find("folder_all")->isVisible());
         clickItem(window, find("folder_all"));
         QTRY_COMPARE(window->property("folderFilter").toString(), QString("all"));
@@ -1625,7 +1637,7 @@ private slots:
         // The draft has its own folder menu.
         QTest::keyClick(window, Qt::Key_N);
         QTRY_VERIFY(find("newPanel")->isVisible());
-        clickItem(window, find("draftFolderMenu"));
+        QVERIFY(openMenu("draftFolderMenu", "draftFolder_menu"));
         QTRY_VERIFY(find("draftFolder_" + workFolder) && find("draftFolder_" + workFolder)->isVisible());
         clickItem(window, find("draftFolder_" + workFolder));
         QTRY_COMPARE(window->property("draftFolder").toString(), workFolder);
@@ -1634,19 +1646,19 @@ private slots:
 
         const QString terminalId = idFor(backend, "Terminal");
         QVERIFY(search("Terminal", terminalId));
-        clickItem(window, find("detailFolderMenu"));
+        QVERIFY(openMenu("detailFolderMenu", "detailFolder_menu"));
         QTRY_VERIFY(find("detailFolder_" + workFolder) && find("detailFolder_" + workFolder)->isVisible());
         clickItem(window, find("detailFolder_" + workFolder));
         QTRY_COMPARE(bindingById(backend, terminalId).value("folder").toString(), workFolder);
         QTRY_VERIFY(!backend.dirty());
-        clickItem(window, find("folderMenu"));
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
         QTRY_VERIFY(find("folder_" + workFolder) && find("folder_" + workFolder)->isVisible());
         QTRY_COMPARE(find("folder_" + workFolder)->property("count").toInt(), 1);
         clickItem(window, find("folder_" + workFolder));
         QTRY_COMPARE(window->property("folderFilter").toString(), workFolder);
         QTRY_COMPARE(listCount(), 1);
 
-        clickItem(window, find("folderMenu"));
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
         QTRY_VERIFY(find("editFolderButton") && find("editFolderButton")->isVisible());
         clickItem(window, find("editFolderButton"));
         QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
@@ -1658,7 +1670,7 @@ private slots:
         QTRY_COMPARE(backend.folders().at(1).toMap().value("name").toString(), QString("Office"));
         QCOMPARE(window->property("folderFilter").toString(), workFolder);
 
-        clickItem(window, find("folderMenu"));
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
         QTRY_VERIFY(find("editFolderButton") && find("editFolderButton")->isVisible());
         clickItem(window, find("editFolderButton"));
         QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
@@ -1668,7 +1680,7 @@ private slots:
         QTRY_COMPARE(listCount(), beforeFolders);
         QTRY_COMPARE(window->property("folderFilter").toString(), QString("default"));
         QTRY_COMPARE(bindingById(backend, terminalId).value("folder").toString(), QString("default"));
-        clickItem(window, find("folderMenu"));
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
         QTRY_VERIFY(find("folder_default") && find("folder_default")->isVisible());
         QTRY_COMPARE(find("folder_default")->property("count").toInt(), beforeFolders);
         clickItem(window, find("folder_default"));
