@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -269,6 +270,8 @@ Backend::Backend(const QString &home, const QString &omarchyPath, const QString 
     else if (!qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE"))
         m_hyprctl = QStandardPaths::findExecutable("hyprctl");
     m_bindingsFile = m_home + QStringLiteral("/.config/hypr/bindings.lua");
+    m_foldersFile = m_home + QStringLiteral("/.config/chords/folders.json");
+    loadFolders();
 
     QFile script(QStringLiteral(":/scanner.lua"));
     if (script.open(QIODevice::ReadOnly))
@@ -417,6 +420,381 @@ QString Backend::normalizeDisplayKey(const QString &keys) {
     return normalized;
 }
 
+// ---------------------------------------------------------------------------
+// Folders
+
+QString Backend::bindingFingerprint(const Binding &binding) const {
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    auto add = [&](const QString &part) {
+        hash.addData(part.toUtf8());
+        hash.addData(QByteArrayView("\0", 1));
+    };
+    add(canonicalKeys(binding.keys));
+    add(binding.description);
+    add(binding.actionKind);
+    add(binding.action);
+    QStringList optionKeys = binding.options.keys();
+    std::sort(optionKeys.begin(), optionKeys.end());
+    for (const QString &key : optionKeys) {
+        const QVariant value = binding.options.value(key);
+        add(key);
+        add(QString::number(value.typeId()));
+        add(value.toString());
+    }
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+QString Backend::currentIdentityFingerprint(const QString &id) const {
+    if (const Binding *base = baseBinding(id))
+        return bindingFingerprint(*base);
+    const int index = targetIndex(id);
+    if (index >= 0)
+        return bindingFingerprint(m_target.at(index));
+    return {};
+}
+
+int Backend::folderIndex(const QString &id) const {
+    for (int i = 0; i < m_folders.size(); ++i)
+        if (m_folders.at(i).id == id)
+            return i;
+    return -1;
+}
+
+QString Backend::folderNameForId(const QString &id) const {
+    if (id == QStringLiteral("default") || id.isEmpty())
+        return QStringLiteral("Default");
+    const int index = folderIndex(id);
+    return index >= 0 ? m_folders.at(index).name : QStringLiteral("Default");
+}
+
+QString Backend::bindingFolder(const QString &id) const {
+    const QString folder = m_bindingFolders.value(id);
+    if (!folder.isEmpty() && folderIndex(folder) >= 0)
+        return folder;
+    return QStringLiteral("default");
+}
+
+bool Backend::folderNameTaken(const QString &name, const QString &exceptId) const {
+    if (name.compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0)
+        return true;
+    for (const Folder &folder : m_folders)
+        if (folder.id != exceptId && folder.name.compare(name, Qt::CaseInsensitive) == 0)
+            return true;
+    return false;
+}
+
+QVariantList Backend::folders() const {
+    QHash<QString, int> counts;
+    QSet<QString> active;
+    for (const Binding &binding : m_target) {
+        active.insert(binding.id);
+        ++counts[bindingFolder(binding.id)];
+    }
+    for (const Binding &binding : m_base)
+        if (!active.contains(binding.id))
+            ++counts[bindingFolder(binding.id)];
+
+    QVariantList result;
+    QVariantMap builtin;
+    builtin.insert(QStringLiteral("id"), QStringLiteral("default"));
+    builtin.insert(QStringLiteral("name"), QStringLiteral("Default"));
+    builtin.insert(QStringLiteral("builtin"), true);
+    builtin.insert(QStringLiteral("count"), counts.value(QStringLiteral("default")));
+    result.append(builtin);
+    for (const Folder &folder : m_folders) {
+        QVariantMap record;
+        record.insert(QStringLiteral("id"), folder.id);
+        record.insert(QStringLiteral("name"), folder.name);
+        record.insert(QStringLiteral("builtin"), false);
+        record.insert(QStringLiteral("count"), counts.value(folder.id));
+        result.append(record);
+    }
+    return result;
+}
+
+void Backend::loadFolders() {
+    m_folders.clear();
+    m_bindingFolders.clear();
+    m_bindingFingerprints.clear();
+    m_nextFolder = 1;
+    m_foldersDirty = false;
+    if (!QFileInfo::exists(m_foldersFile))
+        return;
+    QFile file(m_foldersFile);
+    if (!file.open(QIODevice::ReadOnly)) {
+        setFolderError(tr("Could not read folders: %1").arg(file.errorString()));
+        return;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (!document.isObject()) {
+        setFolderError(tr("Could not read folders: %1")
+                           .arg(parseError.error == QJsonParseError::NoError ? tr("not a JSON object")
+                                                                             : parseError.errorString()));
+        return;
+    }
+    const QJsonObject root = document.object();
+    for (const QJsonValue &value : root.value(QStringLiteral("folders")).toArray()) {
+        const QJsonObject object = value.toObject();
+        const QString id = object.value(QStringLiteral("id")).toString().trimmed();
+        const QString name = object.value(QStringLiteral("name")).toString().trimmed();
+        if (id.isEmpty() || id == QStringLiteral("default") || folderIndex(id) >= 0 || name.isEmpty()
+            || folderNameTaken(name, {}))
+            continue;
+        m_folders.append({id, name});
+        if (id.startsWith(QLatin1Char('f'))) {
+            bool ok = false;
+            const int number = id.mid(1).toInt(&ok);
+            if (ok && number >= m_nextFolder)
+                m_nextFolder = number + 1;
+        }
+    }
+    const QJsonObject assignments = root.value(QStringLiteral("assignments")).toObject();
+    for (auto it = assignments.constBegin(); it != assignments.constEnd(); ++it) {
+        if (it.key().isEmpty() || !it.value().isObject())
+            continue;
+        const QJsonObject entry = it.value().toObject();
+        const QString folder = entry.value(QStringLiteral("folder")).toString();
+        if (folderIndex(folder) < 0)
+            continue;
+        m_bindingFolders.insert(it.key(), folder);
+        m_bindingFingerprints.insert(it.key(), entry.value(QStringLiteral("fingerprint")).toString());
+    }
+}
+
+bool Backend::writeFoldersFile(const QList<Folder> &folders, const QHash<QString, QString> &assignments,
+                               const QHash<QString, QString> &fingerprints) {
+    QJsonArray folderArray;
+    QSet<QString> folderIds;
+    for (const Folder &folder : folders) {
+        QJsonObject object;
+        object.insert(QStringLiteral("id"), folder.id);
+        object.insert(QStringLiteral("name"), folder.name);
+        folderArray.append(object);
+        folderIds.insert(folder.id);
+    }
+    QJsonObject assignmentObject;
+    for (auto it = assignments.constBegin(); it != assignments.constEnd(); ++it) {
+        if (it.key().isEmpty() || !folderIds.contains(it.value()))
+            continue;
+        QJsonObject entry;
+        entry.insert(QStringLiteral("folder"), it.value());
+        entry.insert(QStringLiteral("fingerprint"), fingerprints.value(it.key()));
+        assignmentObject.insert(it.key(), entry);
+    }
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("folders"), folderArray);
+    root.insert(QStringLiteral("assignments"), assignmentObject);
+    const QByteArray data = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    const QString directory = QFileInfo(m_foldersFile).absolutePath();
+    if (!QDir().mkpath(directory)) {
+        setFolderError(tr("Could not save folders: %1").arg(directory));
+        return false;
+    }
+    QSaveFile file(m_foldersFile);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        setFolderError(tr("Could not save folders: %1").arg(file.errorString()));
+        return false;
+    }
+    return true;
+}
+
+bool Backend::persistFolders() {
+    if (!writeFoldersFile(m_folders, m_bindingFolders, m_bindingFingerprints))
+        return false;
+    m_foldersDirty = false;
+    setFolderError({});
+    return true;
+}
+
+void Backend::reconcileFolders() {
+    if (m_bindingFolders.isEmpty() && m_bindingFingerprints.isEmpty())
+        return;
+    QHash<QString, QString> nextFolders;
+    QHash<QString, QString> nextFingerprints;
+    QSet<QString> claimed;
+    for (auto it = m_bindingFolders.constBegin(); it != m_bindingFolders.constEnd(); ++it) {
+        const QString id = it.key();
+        const QString fingerprint = currentIdentityFingerprint(id);
+        if (!fingerprint.isEmpty() && fingerprint == m_bindingFingerprints.value(id)) {
+            nextFolders.insert(id, it.value());
+            nextFingerprints.insert(id, fingerprint);
+            claimed.insert(id);
+        }
+    }
+    // A changed Omarchy default can shift the positional bN ids. Follow the
+    // binding by its content so its folder does not jump to another shortcut.
+    for (auto it = m_bindingFolders.constBegin(); it != m_bindingFolders.constEnd(); ++it) {
+        const QString id = it.key();
+        if (claimed.contains(id))
+            continue;
+        const QString fingerprint = m_bindingFingerprints.value(id);
+        if (fingerprint.isEmpty())
+            continue;
+        for (const Binding &binding : m_base) {
+            if (claimed.contains(binding.id) || bindingFingerprint(binding) != fingerprint)
+                continue;
+            nextFolders.insert(binding.id, it.value());
+            nextFingerprints.insert(binding.id, fingerprint);
+            claimed.insert(binding.id);
+            break;
+        }
+    }
+    if (nextFolders != m_bindingFolders || nextFingerprints != m_bindingFingerprints) {
+        m_bindingFolders = nextFolders;
+        m_bindingFingerprints = nextFingerprints;
+        m_foldersDirty = true;
+    }
+}
+
+void Backend::refreshFolderFingerprints() {
+    if (m_bindingFolders.isEmpty())
+        return;
+    bool changed = false;
+    for (auto it = m_bindingFolders.constBegin(); it != m_bindingFolders.constEnd(); ++it) {
+        const QString id = it.key();
+        const QString fingerprint = currentIdentityFingerprint(id);
+        if (fingerprint.isEmpty() || m_bindingFingerprints.value(id) == fingerprint)
+            continue;
+        m_bindingFingerprints.insert(id, fingerprint);
+        changed = true;
+    }
+    if (changed)
+        m_foldersDirty = true;
+}
+
+void Backend::afterFolderChange() {
+    rebuildView();
+    emit bindingsChanged();
+}
+
+QString Backend::addFolder(const QString &name) {
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty()) {
+        setEditError(QStringLiteral("needs-folder-name"));
+        return {};
+    }
+    if (folderNameTaken(trimmed, {})) {
+        setEditError(QStringLiteral("folder-exists"));
+        return {};
+    }
+    QString id;
+    do {
+        id = QStringLiteral("f%1").arg(m_nextFolder++);
+    } while (folderIndex(id) >= 0);
+    QList<Folder> folders = m_folders;
+    folders.append({id, trimmed});
+    if (!writeFoldersFile(folders, m_bindingFolders, m_bindingFingerprints))
+        return {};
+    m_folders = folders;
+    m_foldersDirty = false;
+    clearEditError();
+    setFolderError({});
+    afterFolderChange();
+    return id;
+}
+
+bool Backend::renameFolder(const QString &id, const QString &name) {
+    if (id == QStringLiteral("default"))
+        return false;
+    const int index = folderIndex(id);
+    if (index < 0)
+        return false;
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty()) {
+        setEditError(QStringLiteral("needs-folder-name"));
+        return false;
+    }
+    if (folderNameTaken(trimmed, id)) {
+        setEditError(QStringLiteral("folder-exists"));
+        return false;
+    }
+    if (m_folders.at(index).name == trimmed) {
+        clearEditError();
+        return true;
+    }
+    QList<Folder> folders = m_folders;
+    folders[index].name = trimmed;
+    if (!writeFoldersFile(folders, m_bindingFolders, m_bindingFingerprints))
+        return false;
+    m_folders = folders;
+    m_foldersDirty = false;
+    clearEditError();
+    setFolderError({});
+    afterFolderChange();
+    return true;
+}
+
+bool Backend::removeFolder(const QString &id) {
+    if (id == QStringLiteral("default"))
+        return false;
+    const int index = folderIndex(id);
+    if (index < 0)
+        return false;
+    QList<Folder> folders = m_folders;
+    folders.removeAt(index);
+    QHash<QString, QString> assignments = m_bindingFolders;
+    QHash<QString, QString> fingerprints = m_bindingFingerprints;
+    for (auto it = assignments.begin(); it != assignments.end();) {
+        if (it.value() == id) {
+            fingerprints.remove(it.key());
+            it = assignments.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (!writeFoldersFile(folders, assignments, fingerprints))
+        return false;
+    m_folders = folders;
+    m_bindingFolders = assignments;
+    m_bindingFingerprints = fingerprints;
+    m_foldersDirty = false;
+    clearEditError();
+    setFolderError({});
+    afterFolderChange();
+    return true;
+}
+
+bool Backend::setBindingFolder(const QString &bindingId, const QString &folderId) {
+    if (bindingId.isEmpty() || (targetIndex(bindingId) < 0 && !baseBinding(bindingId)))
+        return false;
+    const QString normalizedFolder = folderId.isEmpty() ? QStringLiteral("default") : folderId;
+    if (folderIndex(normalizedFolder) < 0 && normalizedFolder != QStringLiteral("default"))
+        return false;
+    if (bindingFolder(bindingId) == normalizedFolder)
+        return true;
+    if (folderId.isEmpty() || folderId == QStringLiteral("default")) {
+        if (!m_bindingFolders.contains(bindingId))
+            return true;
+        QHash<QString, QString> assignments = m_bindingFolders;
+        QHash<QString, QString> fingerprints = m_bindingFingerprints;
+        assignments.remove(bindingId);
+        fingerprints.remove(bindingId);
+        if (!writeFoldersFile(m_folders, assignments, fingerprints))
+            return false;
+        m_bindingFolders = assignments;
+        m_bindingFingerprints = fingerprints;
+        m_foldersDirty = false;
+        setFolderError({});
+        afterFolderChange();
+        return true;
+    }
+    QHash<QString, QString> assignments = m_bindingFolders;
+    QHash<QString, QString> fingerprints = m_bindingFingerprints;
+    assignments.insert(bindingId, folderId);
+    fingerprints.insert(bindingId, currentIdentityFingerprint(bindingId));
+    if (!writeFoldersFile(m_folders, assignments, fingerprints))
+        return false;
+    m_bindingFolders = assignments;
+    m_bindingFingerprints = fingerprints;
+    m_foldersDirty = false;
+    setFolderError({});
+    afterFolderChange();
+    return true;
+}
+
 QString Backend::validateKeys(const QString &keys) const {
     QString canonical, error;
     if (!parseChord(keys, &canonical, &error))
@@ -502,6 +880,9 @@ QVariantMap Backend::viewRecord(const Binding &binding, const QString &state) co
     record.insert(QStringLiteral("action"), binding.action);
     record.insert(QStringLiteral("options"), binding.options);
     record.insert(QStringLiteral("state"), state);
+    const QString folder = bindingFolder(binding.id);
+    record.insert(QStringLiteral("folder"), folder);
+    record.insert(QStringLiteral("folderName"), folderNameForId(folder));
     if (const Binding *base = baseBinding(binding.id)) {
         record.insert(QStringLiteral("baseKeys"), base->keys);
         record.insert(QStringLiteral("baseDescription"), base->description);
@@ -554,6 +935,7 @@ void Backend::rebuildView() {
     m_baseById.clear();
     for (const Binding &binding : m_base)
         m_baseById.insert(binding.id, binding);
+    emit foldersChanged();
 }
 
 QVariantList Backend::conflicts(const QString &keys, const QString &excludeId) const {
@@ -587,6 +969,7 @@ void Backend::pushUndo() {
 }
 
 void Backend::afterEdit() {
+    refreshFolderFingerprints();
     rebuildView();
     emit bindingsChanged();
     emit dirtyChanged();
@@ -1030,6 +1413,9 @@ void Backend::applyScan(const QJsonObject &root, bool) {
     }
     m_target = target;
     m_savedTarget = target;
+    reconcileFolders();
+    if (m_foldersDirty)
+        persistFolders();
     m_undo.clear();
     m_redo.clear();
     clearEditError();
@@ -1301,6 +1687,8 @@ void Backend::save() {
     }
 
     setSaveError({});
+    if (m_foldersDirty)
+        persistFolders();
     m_previousContents = previous;
     m_previousExisted = existed;
     m_hasPrevious = true;
@@ -1339,6 +1727,7 @@ void Backend::retryReload() {
 }
 
 void Backend::clearSaveError() { setSaveError({}); }
+void Backend::clearFolderError() { setFolderError({}); }
 
 void Backend::runReload() {
     if (m_hyprctl.isEmpty())
@@ -1437,4 +1826,11 @@ void Backend::setReloadError(const QString &message) {
         return;
     m_reloadError = message;
     emit reloadErrorChanged();
+}
+
+void Backend::setFolderError(const QString &message) {
+    if (m_folderError == message)
+        return;
+    m_folderError = message;
+    emit folderErrorChanged();
 }

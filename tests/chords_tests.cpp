@@ -980,6 +980,118 @@ private slots:
         QVERIFY(text.contains("o.bind(\"SUPER + P\", \"Editable twin\", hl.dsp.exec_cmd(\"echo twin\")) -- id:" + twin + "\n"));
     }
 
+    void foldersOrganizeBindingsAndPersist() {
+        World w;
+        QVERIFY(w.setUp());
+        Backend backend(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(backend);
+        const QByteArray bindingsBefore = readAll(w.bindingsFile());
+
+        QVariantList folders = backend.folders();
+        QCOMPARE(folders.size(), 1);
+        QCOMPARE(folders.first().toMap().value("id").toString(), QString("default"));
+        QCOMPARE(folders.first().toMap().value("name").toString(), QString("Default"));
+        QCOMPARE(folders.first().toMap().value("builtin").toBool(), true);
+        QCOMPARE(folders.first().toMap().value("count").toInt(), backend.bindings().size());
+        for (const QVariant &value : backend.bindings()) {
+            const QVariantMap map = value.toMap();
+            QCOMPARE(map.value("folder").toString(), QString("default"));
+            QCOMPARE(map.value("folderName").toString(), QString("Default"));
+        }
+
+        QCOMPARE(backend.addFolder("   "), QString());
+        QCOMPARE(backend.editError(), QString("needs-folder-name"));
+        QCOMPARE(backend.addFolder("default"), QString());
+        QCOMPARE(backend.editError(), QString("folder-exists"));
+        const QString work = backend.addFolder(" Work ");
+        const QString play = backend.addFolder("Play");
+        QVERIFY(!work.isEmpty() && !play.isEmpty());
+        QCOMPARE(backend.editError(), QString());
+        QCOMPARE(backend.folders().size(), 3);
+
+        const QString full = idFor(backend, "Full screen");
+        QVERIFY(backend.setBindingFolder(full, work));
+        QCOMPARE(bindingById(backend, full).value("folder").toString(), work);
+        QCOMPARE(bindingById(backend, full).value("folderName").toString(), QString("Work"));
+        QVERIFY(!backend.dirty());
+        folders = backend.folders();
+        QCOMPARE(folders.at(0).toMap().value("count").toInt(), backend.bindings().size() - 1);
+        QCOMPARE(folders.at(1).toMap().value("count").toInt(), 1);
+        QCOMPARE(folders.at(2).toMap().value("count").toInt(), 0);
+        QVERIFY(QFileInfo::exists(w.home + "/.config/chords/folders.json"));
+
+        QVERIFY(!backend.renameFolder(play, "work"));
+        QCOMPARE(backend.editError(), QString("folder-exists"));
+        QVERIFY(!backend.renameFolder(work, " "));
+        QCOMPARE(backend.editError(), QString("needs-folder-name"));
+        QVERIFY(backend.renameFolder(work, "Office"));
+        QCOMPARE(bindingById(backend, full).value("folderName").toString(), QString("Office"));
+
+        Backend second(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(second);
+        QCOMPARE(second.folders().size(), 3);
+        QCOMPARE(second.folders().at(1).toMap().value("name").toString(), QString("Office"));
+        QCOMPARE(bindingById(second, full).value("folder").toString(), work);
+        QVERIFY(!second.renameFolder("default", "Other"));
+        QVERIFY(!second.removeFolder("default"));
+        QVERIFY(second.removeFolder(work));
+        QCOMPARE(bindingById(second, full).value("folder").toString(), QString("default"));
+        QCOMPARE(second.folders().size(), 2);
+
+        Backend third(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(third);
+        QCOMPARE(third.folders().size(), 2);
+        QCOMPARE(bindingById(third, full).value("folder").toString(), QString("default"));
+        QCOMPARE(readAll(w.bindingsFile()), bindingsBefore);
+    }
+
+    void brokenFoldersFileFallsBackToDefault() {
+        World w;
+        QVERIFY(w.setUp());
+        const QString path = w.home + "/.config/chords/folders.json";
+        QVERIFY(write(path, "{not json"));
+        Backend backend(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(backend);
+        QVERIFY(backend.folderError().contains("Could not read folders"));
+        QCOMPARE(backend.folders().size(), 1);
+        QCOMPARE(backend.folders().first().toMap().value("id").toString(), QString("default"));
+        backend.clearFolderError();
+        QCOMPARE(backend.folderError(), QString());
+        const QString work = backend.addFolder("Work");
+        QVERIFY(!work.isEmpty());
+        QCOMPARE(backend.folderError(), QString());
+        QVERIFY(backend.setBindingFolder(idFor(backend, "Terminal"), work));
+        QVERIFY(backend.setBindingFolder(idFor(backend, "Terminal"), "default"));
+        QCOMPARE(bindingById(backend, idFor(backend, "Terminal")).value("folder").toString(), QString("default"));
+        QVERIFY(!backend.setBindingFolder(idFor(backend, "Terminal"), "missing"));
+    }
+
+    void foldersFollowBindingsWhenDefaultOrderChanges() {
+        World w;
+        QVERIFY(w.setUp());
+        Backend backend(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(backend);
+
+        const QString work = backend.addFolder("Work");
+        QVERIFY(!work.isEmpty());
+        const QString full = idFor(backend, "Full screen");
+        QVERIFY(backend.setBindingFolder(full, work));
+
+        const QString defaultsPath = w.omarchy + "/default/hypr/bindings.lua";
+        const QByteArray original = readAll(defaultsPath);
+        QVERIFY(write(defaultsPath, QByteArray("o.bind(\"SUPER + SHIFT + Y\", \"Inserted\", \"true\")\n") + original));
+
+        Backend second(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(second);
+        const QString movedFull = idFor(second, "Full screen");
+        QVERIFY(!movedFull.isEmpty());
+        QVERIFY(movedFull != full);
+        QCOMPARE(bindingById(second, movedFull).value("folder").toString(), work);
+        const QVariantMap oldSlot = bindingById(second, full);
+        QVERIFY(!oldSlot.isEmpty());
+        QCOMPARE(oldSlot.value("folder").toString(), QString("default"));
+    }
+
     // ------------------------------------------------------------------
     // The window
 
@@ -1397,6 +1509,54 @@ private slots:
         QTRY_VERIFY(!find("newPanel")->isVisible());
         QTRY_VERIFY(!backend.dirty());
         QVERIFY(QString::fromUtf8(readAll(world.bindingsFile())).contains("From draft button"));
+
+        // Folders: create, filter, rename and delete them through the dialogs.
+        const auto beforeFolders = backend.bindings().length();
+        clickItem(window, find("newFolderButton"));
+        QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
+        QTRY_VERIFY(focused("folderNameField"));
+        typeText(window, "Work");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!window->findChild<QObject *>("folderDialog")->property("opened").toBool());
+        QTRY_COMPARE(backend.folders().size(), 2);
+        const QString workFolder = backend.folders().at(1).toMap().value("id").toString();
+        QTRY_COMPARE(window->property("folderFilter").toString(), workFolder);
+        QTRY_COMPARE(listCount(), 0);
+
+        // Move a binding into the folder from its detail view, then filter by it.
+        QTest::qWait(100);
+        clickItem(window, find("folder_all"));
+        QTRY_COMPARE(window->property("folderFilter").toString(), QString("all"));
+        QTRY_COMPARE(listCount(), beforeFolders);
+        const QString terminalId = idFor(backend, "Terminal");
+        QVERIFY(search("Terminal", terminalId));
+        clickItem(window, find("detailFolder_" + workFolder));
+        QTRY_COMPARE(bindingById(backend, terminalId).value("folder").toString(), workFolder);
+        QTRY_COMPARE(find("folder_" + workFolder)->property("count").toInt(), 1);
+        QTRY_VERIFY(!backend.dirty());
+        clickItem(window, find("folder_" + workFolder));
+        QTRY_COMPARE(window->property("folderFilter").toString(), workFolder);
+        QTRY_COMPARE(listCount(), 1);
+
+        clickItem(window, find("editFolderButton"));
+        QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
+        QTRY_VERIFY(focused("folderNameField"));
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        typeText(window, "Office");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!window->findChild<QObject *>("folderDialog")->property("opened").toBool());
+        QTRY_COMPARE(backend.folders().at(1).toMap().value("name").toString(), QString("Office"));
+        QCOMPARE(window->property("folderFilter").toString(), workFolder);
+
+        clickItem(window, find("editFolderButton"));
+        QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
+        clickItem(window, find("folderDeleteButton"));
+        QTRY_VERIFY(!window->findChild<QObject *>("folderDialog")->property("opened").toBool());
+        QTRY_COMPARE(backend.folders().size(), 1);
+        QTRY_COMPARE(listCount(), beforeFolders);
+        QTRY_COMPARE(window->property("folderFilter").toString(), QString("default"));
+        QTRY_COMPARE(bindingById(backend, terminalId).value("folder").toString(), QString("default"));
+        QTRY_COMPARE(find("folder_default")->property("count").toInt(), beforeFolders);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

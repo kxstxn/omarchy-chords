@@ -34,6 +34,9 @@ ApplicationWindow {
     property string selectedId: ""
     property string loadedId: ""
     property bool filterChanged: false
+    property string folderFilter: "all"
+    property string draftFolder: "default"
+    property string editingFolderId: ""
     property bool draftOpen: false
     property bool recording: false
     property string recordingTarget: ""
@@ -46,7 +49,8 @@ ApplicationWindow {
 
     readonly property var emptyBinding: ({
         id: "", keys: "", description: "", shownDescription: "", actionKind: "", action: "",
-        options: {}, state: "default", baseKeys: "", baseDescription: "", baseActionKind: ""
+        options: {}, state: "default", folder: "default", folderName: "Default",
+        baseKeys: "", baseDescription: "", baseActionKind: ""
     })
     // Read backend.bindings here, not through a helper: QML only tracks
     // properties a binding itself touches, so a helper would leave the pane
@@ -100,9 +104,9 @@ ApplicationWindow {
     // the recorder is listening.
     readonly property bool fieldFocused: win.fieldFocusCount > 0
     readonly property bool typing: win.fieldFocused || win.recording
-    readonly property bool modalOpen: help.opened || quitDialog.opened
+    readonly property bool modalOpen: help.opened || quitDialog.opened || folderDialog.opened
     readonly property bool canSingleKey: !win.typing && !win.modalOpen
-    readonly property bool commandKeys: !win.recording && !help.opened && !quitDialog.opened
+    readonly property bool commandKeys: !win.recording && !help.opened && !quitDialog.opened && !folderDialog.opened
 
     function findBinding(id) {
         if (id === "")
@@ -114,6 +118,33 @@ ApplicationWindow {
         return null
     }
 
+    function folderExists(id) {
+        let list = backend.folders
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].id === id)
+                return true
+        return false
+    }
+
+    function folderName(id) {
+        let list = backend.folders
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].id === id)
+                return list[i].name
+        return "Default"
+    }
+
+    function setFolderFilter(id) {
+        if (id !== "all" && !win.folderExists(id))
+            return
+        if (win.folderFilter === id)
+            return
+        win.cancelRecording()
+        win.commitPendingFields()
+        win.folderFilter = id
+        win.refreshShown()
+    }
+
     function shownIndex(id) {
         for (let i = 0; i < win.shown.length; ++i)
             if (win.shown[i].id === id)
@@ -122,12 +153,18 @@ ApplicationWindow {
     }
 
     function refreshShown() {
+        if (win.folderFilter !== "all" && !win.folderExists(win.folderFilter))
+            win.folderFilter = "default"
+        if (!win.folderExists(win.draftFolder))
+            win.draftFolder = "default"
         let list = backend.bindings
         let query = searchField.text.trim().toLowerCase()
         let out = []
         for (let i = 0; i < list.length; ++i) {
             let binding = list[i]
             if (win.filterChanged && binding.state === "default")
+                continue
+            if (win.folderFilter !== "all" && binding.folder !== win.folderFilter)
                 continue
             if (query !== "") {
                 let haystack = (binding.shownDescription + " " + binding.description + " " + binding.keys + " "
@@ -410,6 +447,8 @@ ApplicationWindow {
         win.draftConflicts = []
         win.recorderPreview = ""
         win.recorderError = ""
+        win.draftFolder = (win.folderFilter !== "all" && win.folderExists(win.folderFilter))
+                ? win.folderFilter : "default"
         win.draftOpen = true
         Qt.callLater(function() {
             if (win.draftOpen)
@@ -441,6 +480,8 @@ ApplicationWindow {
         let id = backend.addBinding(draftKeysField.text, draftNameField.text, draftCommandField.text)
         if (id === "")
             return false
+        if (win.draftFolder !== "default" && win.folderExists(win.draftFolder))
+            backend.setBindingFolder(id, win.draftFolder)
         win.recording = false
         win.recordingTarget = ""
         win.recorderPreview = ""
@@ -499,19 +540,84 @@ ApplicationWindow {
     }
 
     function escapeAction() {
-        if (quitDialog.opened) {
+        if (folderDialog.opened) {
+            folderDialog.close()
+        } else if (quitDialog.opened) {
             quitDialog.close()
         } else if (help.opened) {
             help.close()
         } else if (win.draftOpen) {
             win.closeDraft()
-        } else if (searchField.text !== "" || win.filterChanged) {
+        } else if (searchField.text !== "" || win.filterChanged || win.folderFilter !== "all") {
             searchField.text = ""
             win.filterChanged = false
+            win.folderFilter = "all"
             backend.clearEditError()
             win.refreshShown()
             keyCatcher.forceActiveFocus()
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Folders
+
+    function openNewFolderDialog() {
+        if (backend.scanning)
+            return
+        win.cancelRecording()
+        win.commitPendingFields()
+        backend.clearEditError()
+        win.editingFolderId = ""
+        folderNameField.text = ""
+        folderDialog.open()
+        Qt.callLater(function() {
+            if (folderDialog.opened)
+                folderNameField.forceInputFocus()
+        })
+    }
+
+    function openEditFolderDialog() {
+        if (win.folderFilter === "all" || win.folderFilter === "default"
+                || !win.folderExists(win.folderFilter))
+            return
+        win.cancelRecording()
+        win.commitPendingFields()
+        backend.clearEditError()
+        win.editingFolderId = win.folderFilter
+        folderNameField.text = win.folderName(win.folderFilter)
+        folderDialog.open()
+        Qt.callLater(function() {
+            if (folderDialog.opened)
+                folderNameField.forceInputFocus()
+        })
+    }
+
+    function submitFolderDialog() {
+        if (win.editingFolderId === "") {
+            let id = backend.addFolder(folderNameField.text)
+            if (id === "")
+                return
+            folderDialog.close()
+            win.folderFilter = id
+            win.refreshShown()
+        } else {
+            if (!backend.renameFolder(win.editingFolderId, folderNameField.text))
+                return
+            folderDialog.close()
+            win.refreshShown()
+        }
+    }
+
+    function deleteFolderFromDialog() {
+        let id = win.editingFolderId
+        if (id === "" || id === "default")
+            return
+        if (!backend.removeFolder(id))
+            return
+        folderDialog.close()
+        if (win.folderFilter === id)
+            win.folderFilter = "default"
+        win.refreshShown()
     }
 
     // ------------------------------------------------------------------
@@ -673,6 +779,8 @@ ApplicationWindow {
         case "needs-name": return qsTr("Give the shortcut a name.")
         case "needs-command": return qsTr("Enter the command to run.")
         case "builtin-action": return qsTr("This action is built into Hyprland and can't be edited here.")
+        case "needs-folder-name": return qsTr("Enter a folder name.")
+        case "folder-exists": return qsTr("A folder with that name already exists.")
         case "unsupported-key": return qsTr("That key can't be recorded. Type the shortcut instead.")
         default: return code
         }
@@ -695,6 +803,7 @@ ApplicationWindow {
     Shortcut { sequence: "A"; enabled: win.canSingleKey; onActivated: win.setFilter(false) }
     Shortcut { sequence: "C"; enabled: win.canSingleKey; onActivated: win.setFilter(true) }
     Shortcut { sequence: "/"; enabled: win.canSingleKey; onActivated: win.focusSearch() }
+    Shortcut { sequence: "F"; enabled: win.canSingleKey; onActivated: win.openNewFolderDialog() }
 
     Shortcut { sequence: "Ctrl+S"; enabled: win.commandKeys; onActivated: win.saveNow() }
     Shortcut { sequence: "Ctrl+F"; enabled: win.commandKeys; onActivated: win.focusSearch() }
@@ -719,6 +828,13 @@ ApplicationWindow {
         function onBindingsChanged() {
             win.refreshShown()
             win.loadDetail(false)
+        }
+        function onFoldersChanged() {
+            if (win.folderFilter !== "all" && !win.folderExists(win.folderFilter))
+                win.folderFilter = "default"
+            if (!win.folderExists(win.draftFolder))
+                win.draftFolder = "default"
+            win.refreshShown()
         }
     }
 
@@ -858,7 +974,7 @@ ApplicationWindow {
         anchors.top: headerLine.bottom
         spacing: 6
         visible: backend.error !== "" || backend.scanWarning !== "" || backend.saveError !== ""
-                 || backend.reloadError !== ""
+                 || backend.reloadError !== "" || backend.folderError !== ""
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -922,6 +1038,42 @@ ApplicationWindow {
                 color: theme.foreground
                 wrapMode: Text.Wrap
                 font.pixelSize: 13
+            }
+        }
+
+        // Folder metadata failed to read or write
+        Rectangle {
+            visible: backend.folderError !== ""
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            Layout.topMargin: 8
+            implicitHeight: folderErrorRow.implicitHeight + 16
+            radius: theme.radius
+            color: Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.10)
+            border.width: 1
+            border.color: Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.45)
+            RowLayout {
+                id: folderErrorRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 12
+                anchors.rightMargin: 10
+                spacing: 10
+                Label {
+                    objectName: "folderErrorBanner"
+                    Layout.fillWidth: true
+                    text: backend.folderError
+                    color: theme.foreground
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 13
+                }
+                AppButton {
+                    compact: true
+                    text: qsTr("Dismiss")
+                    onClicked: backend.clearFolderError()
+                }
             }
         }
 
@@ -1072,6 +1224,61 @@ ApplicationWindow {
 
                 RowLayout {
                     spacing: 6
+                    Flickable {
+                        id: folderFlick
+                        objectName: "folderBar"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 30
+                        contentWidth: folderRow.width
+                        contentHeight: folderRow.height
+                        clip: true
+                        flickableDirection: Flickable.HorizontalFlick
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        Row {
+                            id: folderRow
+                            spacing: 6
+
+                            FilterTab {
+                                objectName: "folder_all"
+                                label: qsTr("All folders")
+                                count: win.allCount
+                                active: win.folderFilter === "all"
+                                onClicked: win.setFolderFilter("all")
+                            }
+
+                            Repeater {
+                                model: backend.folders
+                                delegate: FilterTab {
+                                    required property var modelData
+                                    objectName: "folder_" + modelData.id
+                                    label: modelData.name
+                                    count: modelData.count
+                                    active: win.folderFilter === modelData.id
+                                    onClicked: win.setFolderFilter(modelData.id)
+                                }
+                            }
+                        }
+                    }
+                    AppButton {
+                        objectName: "editFolderButton"
+                        visible: win.folderFilter !== "all" && win.folderFilter !== "default"
+                        enabled: !backend.scanning
+                        compact: true
+                        text: qsTr("Edit")
+                        onClicked: win.openEditFolderDialog()
+                    }
+                    AppButton {
+                        objectName: "newFolderButton"
+                        enabled: !backend.scanning
+                        compact: true
+                        text: qsTr("+ Folder")
+                        onClicked: win.openNewFolderDialog()
+                    }
+                }
+
+                RowLayout {
+                    spacing: 6
                     FilterTab {
                         objectName: "filterAll"
                         label: qsTr("All")
@@ -1183,8 +1390,9 @@ ApplicationWindow {
                         visible: !backend.scanning && win.shown.length === 0
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
-                        text: (searchField.text !== "" || win.filterChanged) ? qsTr("No shortcuts match.")
-                                                                           : qsTr("No shortcuts yet. Press N to add one.")
+                        text: (searchField.text !== "" || win.filterChanged || win.folderFilter !== "all")
+                              ? qsTr("No shortcuts match.")
+                              : qsTr("No shortcuts yet. Press N to add one.")
                         color: win.mutedColor
                         font.pixelSize: 13
                     }
@@ -1340,6 +1548,39 @@ ApplicationWindow {
                                         color: win.mutedColor
                                         font.pixelSize: 13
                                         wrapMode: Text.Wrap
+                                    }
+                                }
+
+                                // Folder
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Label {
+                                        text: qsTr("Folder")
+                                        color: win.mutedColor
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Repeater {
+                                            model: backend.folders
+                                            delegate: FilterTab {
+                                                required property var modelData
+                                                objectName: "detailFolder_" + modelData.id
+                                                label: modelData.name
+                                                count: modelData.count
+                                                active: win.current.folder === modelData.id
+                                                onClicked: {
+                                                    if (!win.commitPendingFields())
+                                                        return
+                                                    backend.setBindingFolder(win.loadedId, modelData.id)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -1911,6 +2152,35 @@ ApplicationWindow {
                                     }
                                 }
 
+                                // Folder
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Label {
+                                        text: qsTr("Folder")
+                                        color: win.mutedColor
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Repeater {
+                                            model: backend.folders
+                                            delegate: FilterTab {
+                                                required property var modelData
+                                                objectName: "draftFolder_" + modelData.id
+                                                label: modelData.name
+                                                count: modelData.count
+                                                active: win.draftFolder === modelData.id
+                                                onClicked: win.draftFolder = modelData.id
+                                            }
+                                        }
+                                    }
+                                }
+
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Layout.topMargin: 6
@@ -1995,6 +2265,7 @@ ApplicationWindow {
                 model: [
                     { chord: "Space", action: qsTr("Record a shortcut, add the draft, or restore a removed shortcut") },
                     { chord: "N", action: qsTr("New binding") },
+                    { chord: "F", action: qsTr("New folder") },
                     { chord: "UP", action: qsTr("Select the shortcut above") },
                     { chord: "DOWN", action: qsTr("Select the shortcut below") },
                     { chord: "/", action: qsTr("Search shortcuts") },
@@ -2054,6 +2325,102 @@ ApplicationWindow {
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
+            }
+        }
+    }
+
+    // Create or edit a folder.
+    Popup {
+        id: folderDialog
+        objectName: "folderDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 24
+        closePolicy: Popup.CloseOnEscape
+        enter: Transition {}
+        exit: Transition {}
+        onClosed: {
+            backend.clearEditError()
+            win.editingFolderId = ""
+            keyCatcher.forceActiveFocus()
+        }
+        background: Rectangle {
+            color: theme.background
+            border.color: win.selectionColor
+            radius: theme.radius
+        }
+
+        contentItem: ColumnLayout {
+            id: folderDialogFocus
+            spacing: 14
+            focus: true
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Keys.onPressed: function(event) {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    win.submitFolderDialog()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Escape) {
+                    folderDialog.close()
+                    event.accepted = true
+                }
+            }
+
+            Label {
+                objectName: "folderDialogTitle"
+                text: win.editingFolderId === "" ? qsTr("New folder") : qsTr("Rename folder")
+                color: theme.foreground
+                font.pixelSize: 20
+                font.weight: Font.Bold
+                wrapMode: Text.Wrap
+            }
+            AppField {
+                id: folderNameField
+                objectName: "folderNameField"
+                Layout.preferredWidth: 320
+                placeholderText: qsTr("Folder name")
+                invalid: backend.editError === "needs-folder-name" || backend.editError === "folder-exists"
+                onFocusActivity: function(active) { win.noteFieldFocus(active) }
+                onTextEdited: backend.clearEditError()
+                onAccepted: win.submitFolderDialog()
+                onEscaped: folderDialog.close()
+            }
+            Label {
+                objectName: "folderDialogError"
+                Layout.preferredWidth: 320
+                visible: backend.editError !== ""
+                text: win.editErrorText(backend.editError)
+                color: win.dangerColor
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                AppButton {
+                    objectName: "folderSubmitButton"
+                    compact: true
+                    primary: true
+                    text: win.editingFolderId === "" ? qsTr("Create") : qsTr("Rename")
+                    onClicked: win.submitFolderDialog()
+                }
+                AppButton {
+                    objectName: "folderDeleteButton"
+                    compact: true
+                    danger: true
+                    visible: win.editingFolderId !== ""
+                    text: qsTr("Delete folder")
+                    onClicked: win.deleteFolderFromDialog()
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    objectName: "folderCancelButton"
+                    compact: true
+                    text: qsTr("Cancel")
+                    onClicked: folderDialog.close()
+                }
             }
         }
     }

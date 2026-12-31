@@ -22,6 +22,12 @@ retry or undo the save.
 - Add a binding with the **New binding** button or `N`.
 - Remove a binding with `Delete` and restore a modified or removed binding
   with `R`.
+- Organize shortcuts into folders. Everything starts in the **Default**
+  folder; create your own folders with **+ Folder** or `F`, then pick a
+  folder in a shortcut's details (or when adding a new one). Filter the list
+  with the folder tabs, rename or delete folders from **Edit**, and use
+  **All folders** to see everything again. Folder assignments are stored in
+  `~/.config/chords/folders.json`, separately from your Hyprland bindings.
 - Search by description, keys or action, and switch between **All** and
   **Changed** views.
 - Undo and redo edits, reset everything back to the defaults, and save with
@@ -56,6 +62,7 @@ recorder is listening. `Ctrl+S`, `Ctrl+F` and undo/redo stay available.
 | `?` | Show or hide the shortcut help |
 | `Space` | Main action: record the selected shortcut, add the draft, or restore a removed binding |
 | `N` | New binding |
+| `F` | New folder |
 | `Up` / `Down` | Select the binding above or below |
 | `/` or `Ctrl+F` | Search bindings |
 | `A` | Show all bindings |

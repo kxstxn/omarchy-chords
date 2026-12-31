@@ -25,6 +25,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString saveError READ saveError NOTIFY saveErrorChanged)
     Q_PROPERTY(QString reloadError READ reloadError NOTIFY reloadErrorChanged)
     Q_PROPERTY(QString editError READ editError NOTIFY editErrorChanged)
+    Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged)
+    Q_PROPERTY(QString folderError READ folderError NOTIFY folderErrorChanged)
     Q_PROPERTY(QString bindingsFile READ bindingsFile CONSTANT)
     Q_PROPERTY(QString bindingsFileDisplay READ bindingsFileDisplay CONSTANT)
 
@@ -49,6 +51,8 @@ public:
     QString saveError() const { return m_saveError; }
     QString reloadError() const { return m_reloadError; }
     QString editError() const { return m_editError; }
+    QVariantList folders() const;
+    QString folderError() const { return m_folderError; }
     QString bindingsFile() const { return m_bindingsFile; }
     QString bindingsFileDisplay() const;
 
@@ -74,7 +78,14 @@ public:
     Q_INVOKABLE QString localizedDescription(const QString &description) const;
     Q_INVOKABLE void clearEditError();
     Q_INVOKABLE void clearSaveError();
+    Q_INVOKABLE void clearFolderError();
     Q_INVOKABLE void retryReload();
+
+    // Collections are app-side organization; they never change bindings.lua.
+    Q_INVOKABLE QString addFolder(const QString &name);
+    Q_INVOKABLE bool renameFolder(const QString &id, const QString &name);
+    Q_INVOKABLE bool removeFolder(const QString &id);
+    Q_INVOKABLE bool setBindingFolder(const QString &bindingId, const QString &folderId);
 
 public slots:
     void setLanguage(const QString &language);
@@ -91,6 +102,8 @@ signals:
     void saveErrorChanged();
     void reloadErrorChanged();
     void editErrorChanged();
+    void foldersChanged();
+    void folderErrorChanged();
     void localizedChanged();
 
 private:
@@ -101,6 +114,10 @@ private:
         QString actionKind; // exec, lua or opaque
         QString action;     // shell command, Lua expression, or empty for opaque
         QVariantMap options;
+    };
+    struct Folder {
+        QString id;
+        QString name;
     };
     struct Op {
         bool bind = false;
@@ -133,6 +150,20 @@ private:
     void setScanWarning(const QString &message);
     void setSaveError(const QString &message);
     void setReloadError(const QString &message);
+    void setFolderError(const QString &message);
+    void loadFolders();
+    bool writeFoldersFile(const QList<Folder> &folders, const QHash<QString, QString> &assignments,
+                          const QHash<QString, QString> &fingerprints);
+    void reconcileFolders();
+    void refreshFolderFingerprints();
+    bool persistFolders();
+    QString bindingFingerprint(const Binding &binding) const;
+    QString currentIdentityFingerprint(const QString &id) const;
+    QString bindingFolder(const QString &id) const;
+    QString folderNameForId(const QString &id) const;
+    int folderIndex(const QString &id) const;
+    bool folderNameTaken(const QString &name, const QString &exceptId) const;
+    void afterFolderChange();
     void loadCatalog();
     QString generateBlock(QString *problem) const;
     QByteArray renderFile(const QByteArray &existing, const QString &block, bool *ok, QString *problem) const;
@@ -153,6 +184,7 @@ private:
     QString m_lua;
     QString m_hyprctl;
     QString m_bindingsFile;
+    QString m_foldersFile;
     QString m_scanScript;
 
     QList<Binding> m_base;
@@ -165,6 +197,12 @@ private:
     QList<QList<Binding>> m_undo;
     QList<QList<Binding>> m_redo;
 
+    QList<Folder> m_folders;
+    QHash<QString, QString> m_bindingFolders;
+    QHash<QString, QString> m_bindingFingerprints;
+    int m_nextFolder = 1;
+    bool m_foldersDirty = false;
+
     bool m_scanning = true;
     bool m_saving = false;
     QString m_error;
@@ -172,6 +210,7 @@ private:
     QString m_saveError;
     QString m_reloadError;
     QString m_editError;
+    QString m_folderError;
     bool m_blockMalformed = false;
     int m_nextCustom = 1;
 
