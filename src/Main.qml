@@ -1639,9 +1639,11 @@ ApplicationWindow {
                                     visible: win.current.state === "removed"
                                     spacing: 14
 
-                                    ChordCaps {
+                                    KeyboardPreview {
+                                        objectName: "removedKeyboard"
+                                        Layout.fillWidth: true
                                         keys: win.current.keys
-                                        pixelSize: 18
+                                        interactive: false
                                     }
                                     RowLayout {
                                         spacing: 8
@@ -1665,10 +1667,6 @@ ApplicationWindow {
                                         color: win.mutedColor
                                         font.pixelSize: 12
                                         font.weight: Font.DemiBold
-                                    }
-                                    ChordCaps {
-                                        keys: win.current.keys
-                                        pixelSize: 18
                                     }
                                     KeyboardPreview {
                                         objectName: "detailKeyboard"
@@ -1728,13 +1726,7 @@ ApplicationWindow {
                                             anchors.rightMargin: 14
                                             spacing: 8
 
-                                            ChordCaps {
-                                                visible: win.recorderPreview !== ""
-                                                keys: win.recorderPreview
-                                                pixelSize: 18
-                                            }
                                             Label {
-                                                visible: win.recorderPreview === ""
                                                 text: qsTr("Press the new shortcut…")
                                                 color: theme.accent
                                                 font.pixelSize: 18
@@ -2063,13 +2055,7 @@ ApplicationWindow {
                                             anchors.rightMargin: 14
                                             spacing: 8
 
-                                            ChordCaps {
-                                                visible: win.recorderPreview !== ""
-                                                keys: win.recorderPreview
-                                                pixelSize: 18
-                                            }
                                             Label {
-                                                visible: win.recorderPreview === ""
                                                 text: qsTr("Press the new shortcut…")
                                                 color: theme.accent
                                                 font.pixelSize: 18

@@ -17,7 +17,8 @@ Rectangle {
     readonly property real gap: 4
     readonly property real rowGap: 4
     readonly property real availableWidth: Math.max(0, width - padding * 2)
-    readonly property real unitWidth: Math.max(12, (availableWidth + gap) / 15)
+    readonly property real boardUnits: 18.5
+    readonly property real unitWidth: Math.max(10, (availableWidth + gap) / boardUnits)
     readonly property real keyHeight: Math.max(26, Math.min(36, unitWidth * 0.96))
     readonly property var activeTokens: KeyLabels.tokens(keys)
 
@@ -32,21 +33,29 @@ Rectangle {
             { token: "", units: 0.5 },
             { token: "F9", units: 1 }, { token: "F10", units: 1 },
             { token: "F11", units: 1 }, { token: "F12", units: 1 },
-            { token: "", units: 0.5 }
+            { token: "", units: 0.5 },
+            { token: "", units: 0.5 },
+            { token: "PRINT", label: "PrtSc", units: 1 },
+            { token: "SCROLL_LOCK", label: "ScrLk", units: 1 },
+            { token: "PAUSE", label: "Pause", units: 1 }
         ],
         [
             { token: "grave", units: 1 }, { token: "1", units: 1 }, { token: "2", units: 1 },
             { token: "3", units: 1 }, { token: "4", units: 1 }, { token: "5", units: 1 },
             { token: "6", units: 1 }, { token: "7", units: 1 }, { token: "8", units: 1 },
             { token: "9", units: 1 }, { token: "0", units: 1 }, { token: "minus", units: 1 },
-            { token: "equal", units: 1 }, { token: "BACKSPACE", units: 2 }
+            { token: "equal", units: 1 }, { token: "BACKSPACE", units: 2 },
+            { token: "", units: 0.5 },
+            { token: "INSERT", units: 1 }, { token: "HOME", units: 1 }, { token: "PAGEUP", units: 1 }
         ],
         [
             { token: "TAB", units: 1.5 }, { token: "Q", units: 1 }, { token: "W", units: 1 },
             { token: "E", units: 1 }, { token: "R", units: 1 }, { token: "T", units: 1 },
             { token: "Y", units: 1 }, { token: "U", units: 1 }, { token: "I", units: 1 },
             { token: "O", units: 1 }, { token: "P", units: 1 }, { token: "bracketleft", units: 1 },
-            { token: "bracketright", units: 1 }, { token: "backslash", units: 1.5 }
+            { token: "bracketright", units: 1 }, { token: "backslash", units: 1.5 },
+            { token: "", units: 0.5 },
+            { token: "DELETE", units: 1 }, { token: "END", units: 1 }, { token: "PAGEDOWN", units: 1 }
         ],
         [
             { token: "CAPSLOCK", units: 1.75 }, { token: "A", units: 1 }, { token: "S", units: 1 },
@@ -59,21 +68,17 @@ Rectangle {
             { token: "SHIFT", units: 2.25 }, { token: "Z", units: 1 }, { token: "X", units: 1 },
             { token: "C", units: 1 }, { token: "V", units: 1 }, { token: "B", units: 1 },
             { token: "N", units: 1 }, { token: "M", units: 1 }, { token: "comma", units: 1 },
-            { token: "period", units: 1 }, { token: "slash", units: 1 }, { token: "SHIFT", units: 2.75 }
+            { token: "period", units: 1 }, { token: "slash", units: 1 }, { token: "SHIFT", units: 2.75 },
+            { token: "", units: 0.5 },
+            { token: "", units: 1 }, { token: "UP", units: 1 }, { token: "", units: 1 }
         ],
         [
             { token: "CTRL", units: 1.25 }, { token: "SUPER", units: 1.25 },
             { token: "ALT", units: 1.25 }, { token: "SPACE", units: 7.5 },
             { token: "ALT", units: 1.25 }, { token: "SUPER", units: 1.25 },
-            { token: "CTRL", units: 1.25 }
-        ],
-        [
-            { token: "INSERT", units: 1.5 }, { token: "HOME", units: 1.5 },
-            { token: "PAGEUP", units: 1.5 }, { token: "", units: 0.5 },
-            { token: "DELETE", units: 1.5 }, { token: "END", units: 1.5 },
-            { token: "PAGEDOWN", units: 1.5 }, { token: "", units: 0.5 },
-            { token: "LEFT", units: 1.25 }, { token: "UP", units: 1.25 },
-            { token: "DOWN", units: 1.25 }, { token: "RIGHT", units: 1.25 }
+            { token: "CTRL", units: 1.25 },
+            { token: "", units: 0.5 },
+            { token: "LEFT", units: 1 }, { token: "DOWN", units: 1 }, { token: "RIGHT", units: 1 }
         ]
     ]
 
@@ -155,6 +160,7 @@ Rectangle {
                     delegate: KeyboardKey {
                         required property var modelData
                         token: modelData.token
+                        label: modelData.label || ""
                         units: modelData.units
                         unitWidth: root.unitWidth
                         gap: root.gap

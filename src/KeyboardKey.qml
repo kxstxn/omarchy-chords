@@ -8,6 +8,7 @@ Item {
     id: root
 
     property string token: ""
+    property string label: ""
     property real units: 1
     property real unitWidth: 32
     property real gap: 4
@@ -17,17 +18,19 @@ Item {
 
     readonly property bool blank: token === ""
     readonly property bool modifier: KeyLabels.isModifier(token)
-    readonly property string keyLabel: KeyLabels.keyLabel(token)
+    readonly property string keyLabel: label !== "" ? label : KeyLabels.keyLabel(token)
     readonly property int capRadius: Math.min(5, theme.radius)
     readonly property int fontSize: {
-        const length = root.keyLabel.length
+        const length = Math.max(1, root.keyLabel.length)
+        let size = Math.round(root.keyHeight * 0.30)
         if (length <= 1)
-            return Math.max(10, Math.round(root.keyHeight * 0.43))
-        if (length === 2)
-            return Math.max(8, Math.round(root.keyHeight * 0.37))
-        if (length <= 4)
-            return Math.max(8, Math.round(root.keyHeight * 0.33))
-        return Math.max(7, Math.round(root.keyHeight * 0.30))
+            size = Math.round(root.keyHeight * 0.43)
+        else if (length === 2)
+            size = Math.round(root.keyHeight * 0.37)
+        else if (length <= 4)
+            size = Math.round(root.keyHeight * 0.32)
+        const byWidth = Math.floor((root.width - 4) / (length * 0.72))
+        return Math.max(7, Math.min(size, byWidth))
     }
 
     signal keyClicked(string token)
@@ -73,8 +76,8 @@ Item {
 
         Label {
             anchors.fill: parent
-            anchors.leftMargin: 2
-            anchors.rightMargin: 2
+            anchors.leftMargin: 1
+            anchors.rightMargin: 1
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             text: root.keyLabel
