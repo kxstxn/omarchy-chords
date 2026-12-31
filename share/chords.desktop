@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Chords
+Comment=Edit Hyprland keybindings from a window
+Comment[da]=Redigér Hyprland-tastaturgenveje i et vindue
+Comment[ru]=Редактируйте горячие клавиши Hyprland в окне
+Exec=chords %f
+Icon=chords
+Terminal=false
+Categories=Utility;
+StartupWMClass=chords

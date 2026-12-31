@@ -1,0 +1,17 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="AppButton.qml">AppButton.qml</file>
+        <file alias="AppField.qml">AppField.qml</file>
+        <file alias="ChordCaps.qml">ChordCaps.qml</file>
+        <file alias="FilterTab.qml">FilterTab.qml</file>
+        <file alias="KeyCap.qml">KeyCap.qml</file>
+        <file alias="keycode.js">keycode.js</file>
+        <file alias="keylabels.js">keylabels.js</file>
+        <file alias="scanner.lua">scanner.lua</file>
+        <file alias="chords.svg">../share/chords.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="i18n/ru.json">i18n/ru.json</file>
+    </qresource>
+</RCC>

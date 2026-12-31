@@ -1,0 +1,1 @@
+-- The scanner puts the fixture's paths on package.path before loading the config.
