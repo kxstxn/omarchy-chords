@@ -69,8 +69,46 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
 void clickItem(QQuickWindow *window, QQuickItem *target) {
     if (!target)
         return;
-    const QPoint point = target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint();
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+    // Scroll any Flickable ancestors so the item is really in view, as a
+    // pointer would after scrolling a tab or button into sight.
+    for (QQuickItem *ancestor = target->parentItem(); ancestor; ancestor = ancestor->parentItem()) {
+        const QVariant contentX = ancestor->property("contentX");
+        const QVariant contentY = ancestor->property("contentY");
+        const QVariant contentWidth = ancestor->property("contentWidth");
+        const QVariant contentHeight = ancestor->property("contentHeight");
+        if (!contentX.isValid() || !contentY.isValid() || !contentWidth.isValid() || !contentHeight.isValid())
+            continue;
+        const QRectF bounds(ancestor->mapToScene(QPointF(0, 0)),
+                            QSizeF(ancestor->width(), ancestor->height()));
+        const QRectF item(target->mapToScene(QPointF(0, 0)),
+                          QSizeF(target->width(), target->height()));
+        double x = contentX.toDouble();
+        double y = contentY.toDouble();
+        if (item.left() < bounds.left())
+            x += item.left() - bounds.left();
+        else if (item.right() > bounds.right())
+            x += item.right() - bounds.right();
+        if (item.top() < bounds.top())
+            y += item.top() - bounds.top();
+        else if (item.bottom() > bounds.bottom())
+            y += item.bottom() - bounds.bottom();
+        x = qBound(0.0, x, std::max(0.0, contentWidth.toDouble() - ancestor->width()));
+        y = qBound(0.0, y, std::max(0.0, contentHeight.toDouble() - ancestor->height()));
+        ancestor->setProperty("contentX", x);
+        ancestor->setProperty("contentY", y);
+    }
+    // Click the middle of the visible part of the item.
+    QRectF visible(target->mapToScene(QPointF(0, 0)), QSizeF(target->width(), target->height()));
+    for (QQuickItem *ancestor = target->parentItem(); ancestor; ancestor = ancestor->parentItem()) {
+        if (!ancestor->clip())
+            continue;
+        const QRectF bounds(ancestor->mapToScene(QPointF(0, 0)),
+                            QSizeF(ancestor->width(), ancestor->height()));
+        visible = visible.intersected(bounds);
+    }
+    if (visible.isEmpty())
+        return;
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, visible.center().toPoint());
 }
 
 
