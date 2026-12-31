@@ -1,6 +1,5 @@
 {
   "%1 is bound to an action Chords cannot write back (%2). Restore or remove it before changing other bindings on that shortcut.": "Сочетание %1 привязано к действию, которое Chords не может записать обратно (%2). Восстановите или удалите его, прежде чем менять другие привязки на этом сочетании.",
-  "+ Folder": "+ Папка",
   "A folder with that name already exists.": "Папка с таким названием уже существует.",
   "Action": "Действие",
   "Add binding": "Добавить привязку",
@@ -32,7 +31,6 @@
   "Delete binding": "Удалить привязку",
   "Delete folder": "Удалить папку",
   "Dismiss": "Скрыть",
-  "Edit": "Изменить",
   "Enter a folder name.": "Введите название папки.",
   "Enter a shortcut, for example SUPER + F.": "Введите сочетание, например SUPER + F.",
   "Enter the command to run.": "Введите команду для запуска.",

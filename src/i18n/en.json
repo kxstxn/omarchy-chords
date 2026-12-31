@@ -1,6 +1,5 @@
 {
   "%1 is bound to an action Chords cannot write back (%2). Restore or remove it before changing other bindings on that shortcut.": "%1 is bound to an action Chords cannot write back (%2). Restore or remove it before changing other bindings on that shortcut.",
-  "+ Folder": "+ Folder",
   "A folder with that name already exists.": "A folder with that name already exists.",
   "Action": "Action",
   "Add binding": "Add binding",
@@ -32,7 +31,6 @@
   "Delete binding": "Delete binding",
   "Delete folder": "Delete folder",
   "Dismiss": "Dismiss",
-  "Edit": "Edit",
   "Enter a folder name.": "Enter a folder name.",
   "Enter a shortcut, for example SUPER + F.": "Enter a shortcut, for example SUPER + F.",
   "Enter the command to run.": "Enter the command to run.",

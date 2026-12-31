@@ -1599,8 +1599,10 @@ private slots:
         QTRY_VERIFY(!backend.dirty());
         QVERIFY(QString::fromUtf8(readAll(world.bindingsFile())).contains("From draft button"));
 
-        // Folders: create, filter, rename and delete them through the dialogs.
+        // Folders: create, filter, rename and delete them through the menus and dialogs.
         const auto beforeFolders = backend.bindings().length();
+        clickItem(window, find("folderMenu"));
+        QTRY_VERIFY(find("newFolderButton") && find("newFolderButton")->isVisible());
         clickItem(window, find("newFolderButton"));
         QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
         QTRY_VERIFY(focused("folderNameField"));
@@ -1614,19 +1616,38 @@ private slots:
 
         // Move a binding into the folder from its detail view, then filter by it.
         QTest::qWait(100);
+        clickItem(window, find("folderMenu"));
+        QTRY_VERIFY(find("folder_all") && find("folder_all")->isVisible());
         clickItem(window, find("folder_all"));
         QTRY_COMPARE(window->property("folderFilter").toString(), QString("all"));
         QTRY_COMPARE(listCount(), beforeFolders);
+
+        // The draft has its own folder menu.
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(find("newPanel")->isVisible());
+        clickItem(window, find("draftFolderMenu"));
+        QTRY_VERIFY(find("draftFolder_" + workFolder) && find("draftFolder_" + workFolder)->isVisible());
+        clickItem(window, find("draftFolder_" + workFolder));
+        QTRY_COMPARE(window->property("draftFolder").toString(), workFolder);
+        clickItem(window, find("draftCancel"));
+        QTRY_VERIFY(!find("newPanel")->isVisible());
+
         const QString terminalId = idFor(backend, "Terminal");
         QVERIFY(search("Terminal", terminalId));
+        clickItem(window, find("detailFolderMenu"));
+        QTRY_VERIFY(find("detailFolder_" + workFolder) && find("detailFolder_" + workFolder)->isVisible());
         clickItem(window, find("detailFolder_" + workFolder));
         QTRY_COMPARE(bindingById(backend, terminalId).value("folder").toString(), workFolder);
-        QTRY_COMPARE(find("folder_" + workFolder)->property("count").toInt(), 1);
         QTRY_VERIFY(!backend.dirty());
+        clickItem(window, find("folderMenu"));
+        QTRY_VERIFY(find("folder_" + workFolder) && find("folder_" + workFolder)->isVisible());
+        QTRY_COMPARE(find("folder_" + workFolder)->property("count").toInt(), 1);
         clickItem(window, find("folder_" + workFolder));
         QTRY_COMPARE(window->property("folderFilter").toString(), workFolder);
         QTRY_COMPARE(listCount(), 1);
 
+        clickItem(window, find("folderMenu"));
+        QTRY_VERIFY(find("editFolderButton") && find("editFolderButton")->isVisible());
         clickItem(window, find("editFolderButton"));
         QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
         QTRY_VERIFY(focused("folderNameField"));
@@ -1637,6 +1658,8 @@ private slots:
         QTRY_COMPARE(backend.folders().at(1).toMap().value("name").toString(), QString("Office"));
         QCOMPARE(window->property("folderFilter").toString(), workFolder);
 
+        clickItem(window, find("folderMenu"));
+        QTRY_VERIFY(find("editFolderButton") && find("editFolderButton")->isVisible());
         clickItem(window, find("editFolderButton"));
         QTRY_VERIFY(window->findChild<QObject *>("folderDialog")->property("opened").toBool());
         clickItem(window, find("folderDeleteButton"));
@@ -1645,7 +1668,10 @@ private slots:
         QTRY_COMPARE(listCount(), beforeFolders);
         QTRY_COMPARE(window->property("folderFilter").toString(), QString("default"));
         QTRY_COMPARE(bindingById(backend, terminalId).value("folder").toString(), QString("default"));
+        clickItem(window, find("folderMenu"));
+        QTRY_VERIFY(find("folder_default") && find("folder_default")->isVisible());
         QTRY_COMPARE(find("folder_default")->property("count").toInt(), beforeFolders);
+        clickItem(window, find("folder_default"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

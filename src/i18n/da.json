@@ -1,6 +1,5 @@
 {
   "%1 is bound to an action Chords cannot write back (%2). Restore or remove it before changing other bindings on that shortcut.": "%1 er bundet til en handling, som Chords ikke kan skrive tilbage (%2). Gendan eller fjern den, før du ændrer andre bindinger på den genvej.",
-  "+ Folder": "+ Mappe",
   "A folder with that name already exists.": "Der findes allerede en mappe med det navn.",
   "Action": "Handling",
   "Add binding": "Tilføj binding",
@@ -32,7 +31,6 @@
   "Delete binding": "Slet binding",
   "Delete folder": "Slet mappe",
   "Dismiss": "Skjul",
-  "Edit": "Rediger",
   "Enter a folder name.": "Indtast et mappenavn.",
   "Enter a shortcut, for example SUPER + F.": "Indtast en genvej, for eksempel SUPER + F.",
   "Enter the command to run.": "Indtast kommandoen, der skal køres.",

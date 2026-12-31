@@ -5,6 +5,8 @@
         <file alias="AppField.qml">AppField.qml</file>
         <file alias="ChordCaps.qml">ChordCaps.qml</file>
         <file alias="FilterTab.qml">FilterTab.qml</file>
+        <file alias="FolderMenu.qml">FolderMenu.qml</file>
+        <file alias="FolderMenuItem.qml">FolderMenuItem.qml</file>
         <file alias="KeyCap.qml">KeyCap.qml</file>
         <file alias="KeyboardKey.qml">KeyboardKey.qml</file>
         <file alias="KeyboardPreview.qml">KeyboardPreview.qml</file>

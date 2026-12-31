@@ -1248,61 +1248,22 @@ ApplicationWindow {
 
                 RowLayout {
                     spacing: 6
-                    Flickable {
-                        id: folderFlick
-                        objectName: "folderBar"
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 30
-                        contentWidth: folderRow.width
-                        contentHeight: folderRow.height
-                        clip: true
-                        flickableDirection: Flickable.HorizontalFlick
-                        boundsBehavior: Flickable.StopAtBounds
 
-                        Row {
-                            id: folderRow
-                            spacing: 6
-
-                            FilterTab {
-                                objectName: "folder_all"
-                                label: qsTr("All folders")
-                                count: win.allCount
-                                active: win.folderFilter === "all"
-                                onClicked: win.setFolderFilter("all")
-                            }
-
-                            Repeater {
-                                model: backend.folders
-                                delegate: FilterTab {
-                                    required property var modelData
-                                    objectName: "folder_" + modelData.id
-                                    label: modelData.name
-                                    count: modelData.count
-                                    active: win.folderFilter === modelData.id
-                                    onClicked: win.setFolderFilter(modelData.id)
-                                }
-                            }
-                        }
-                    }
-                    AppButton {
-                        objectName: "editFolderButton"
-                        visible: win.folderFilter !== "all" && win.folderFilter !== "default"
+                    FolderMenu {
+                        objectName: "folderMenu"
+                        optionPrefix: "folder_"
+                        Layout.maximumWidth: 156
+                        currentId: win.folderFilter
+                        showAll: true
+                        showManage: true
+                        windowWidth: win.width
+                        windowHeight: win.height
                         enabled: !backend.scanning
-                        compact: true
-                        text: qsTr("Edit")
-                        onClicked: win.openEditFolderDialog()
+                        onPicked: function(folderId) { win.setFolderFilter(folderId) }
+                        onNewFolder: win.openNewFolderDialog()
+                        onEditFolder: win.openEditFolderDialog()
                     }
-                    AppButton {
-                        objectName: "newFolderButton"
-                        enabled: !backend.scanning
-                        compact: true
-                        text: qsTr("+ Folder")
-                        onClicked: win.openNewFolderDialog()
-                    }
-                }
-
-                RowLayout {
-                    spacing: 6
+                    Item { Layout.fillWidth: true }
                     FilterTab {
                         objectName: "filterAll"
                         label: qsTr("All")
@@ -1317,7 +1278,6 @@ ApplicationWindow {
                         active: win.filterChanged
                         onClicked: win.setFilter(true)
                     }
-                    Item { Layout.fillWidth: true }
                 }
 
                 AppButton {
@@ -1545,6 +1505,21 @@ ApplicationWindow {
                                             }
                                         }
                                         Item { Layout.fillWidth: true }
+                                        FolderMenu {
+                                            objectName: "detailFolderMenu"
+                                            optionPrefix: "detailFolder_"
+                                            Layout.maximumWidth: 220
+                                            currentId: win.current.folder
+                                            withPrefix: true
+                                            windowWidth: win.width
+                                            windowHeight: win.height
+                                            enabled: !backend.scanning
+                                            onPicked: function(folderId) {
+                                                if (!win.commitPendingFields())
+                                                    return
+                                                backend.setBindingFolder(win.loadedId, folderId)
+                                            }
+                                        }
                                     }
 
                                     Label {
@@ -1573,39 +1548,6 @@ ApplicationWindow {
                                         color: win.mutedColor
                                         font.pixelSize: 13
                                         wrapMode: Text.Wrap
-                                    }
-                                }
-
-                                // Folder
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-
-                                    Label {
-                                        text: qsTr("Folder")
-                                        color: win.mutedColor
-                                        font.pixelSize: 12
-                                        font.weight: Font.DemiBold
-                                    }
-                                    Flow {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-
-                                        Repeater {
-                                            model: backend.folders
-                                            delegate: FilterTab {
-                                                required property var modelData
-                                                objectName: "detailFolder_" + modelData.id
-                                                label: modelData.name
-                                                count: modelData.count
-                                                active: win.current.folder === modelData.id
-                                                onClicked: {
-                                                    if (!win.commitPendingFields())
-                                                        return
-                                                    backend.setBindingFolder(win.loadedId, modelData.id)
-                                                }
-                                            }
-                                        }
                                     }
                                 }
 
@@ -2187,33 +2129,16 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Folder
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-
-                                    Label {
-                                        text: qsTr("Folder")
-                                        color: win.mutedColor
-                                        font.pixelSize: 12
-                                        font.weight: Font.DemiBold
-                                    }
-                                    Flow {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-
-                                        Repeater {
-                                            model: backend.folders
-                                            delegate: FilterTab {
-                                                required property var modelData
-                                                objectName: "draftFolder_" + modelData.id
-                                                label: modelData.name
-                                                count: modelData.count
-                                                active: win.draftFolder === modelData.id
-                                                onClicked: win.draftFolder = modelData.id
-                                            }
-                                        }
-                                    }
+                                FolderMenu {
+                                    objectName: "draftFolderMenu"
+                                    optionPrefix: "draftFolder_"
+                                    Layout.maximumWidth: 260
+                                    currentId: win.draftFolder
+                                    withPrefix: true
+                                    windowWidth: win.width
+                                    windowHeight: win.height
+                                    enabled: !backend.scanning
+                                    onPicked: function(folderId) { win.draftFolder = folderId }
                                 }
 
                                 RowLayout {
