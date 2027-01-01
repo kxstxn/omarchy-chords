@@ -31,6 +31,11 @@ retry or undo the save.
   when adding a new binding). The same menu filters the list and renames or
   deletes the current folder. Folder assignments are stored in
   `~/.config/chords/folders.json`, separately from your Hyprland bindings.
+- Share a folder as a JSON file: choose **Save folder to file…** in the folder
+  menu and **Open folder from file…** on the other machine. Opening adds the
+  folder automatically (with a numbered name if it already exists), selects
+  it, and applies its shortcuts to the working copy; nothing is written to
+  `bindings.lua` until you Save.
 - Search by description, keys or action, and switch between **All** and
   **Changed** views.
 - Undo and redo edits, reset everything back to the defaults, and save with

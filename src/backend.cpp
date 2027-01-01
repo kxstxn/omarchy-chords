@@ -795,6 +795,495 @@ bool Backend::setBindingFolder(const QString &bindingId, const QString &folderId
     return true;
 }
 
+QString Backend::uniqueFolderName(const QString &name) const {
+    if (!folderNameTaken(name, {}))
+        return name;
+    for (int number = 2;; ++number) {
+        const QString candidate = QStringLiteral("%1 (%2)").arg(name).arg(number);
+        if (!folderNameTaken(candidate, {}))
+            return candidate;
+    }
+}
+
+QString Backend::suggestedFolderFile(const QString &folderId) const {
+    if (folderId == QStringLiteral("all")
+        || (folderId != QStringLiteral("default") && folderIndex(folderId) < 0))
+        return {};
+    QString name = folderNameForId(folderId);
+    static const QRegularExpression unsafe(QStringLiteral("[\\\\/:*?\"<>|\\x00-\\x1f]"));
+    name.replace(unsafe, QStringLiteral("-"));
+    name = name.trimmed();
+    while (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
+        name.chop(1);
+    if (name.isEmpty())
+        name = QStringLiteral("folder");
+    QString directory = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (directory.isEmpty() || !QFileInfo(directory).isDir())
+        directory = QDir::homePath();
+    return QUrl::fromLocalFile(QDir(directory).filePath(name + QStringLiteral(".json"))).toString();
+}
+
+bool Backend::exportFolder(const QString &folderId, const QUrl &file) {
+    if (folderId == QStringLiteral("all")
+        || (folderId != QStringLiteral("default") && folderIndex(folderId) < 0)) {
+        setFolderError(tr("That folder no longer exists."));
+        return false;
+    }
+    if (!file.isLocalFile() || file.toLocalFile().isEmpty()) {
+        setFolderError(tr("Choose a local file."));
+        return false;
+    }
+
+    auto field = [](bool base, const char *name) {
+        const QString suffix = QString::fromLatin1(name);
+        if (!base)
+            return suffix;
+        return QStringLiteral("base") + suffix.left(1).toUpper() + suffix.mid(1);
+    };
+    auto addBinding = [&](QJsonObject *object, const Binding &binding, bool base) {
+        object->insert(field(base, "keys"), canonicalKeys(binding.keys));
+        object->insert(field(base, "description"), binding.description);
+        object->insert(field(base, "actionKind"), binding.actionKind);
+        object->insert(field(base, "action"), binding.actionKind == QStringLiteral("opaque") ? QString()
+                                                                                             : binding.action);
+        object->insert(field(base, "options"), QJsonObject::fromVariantMap(binding.options));
+    };
+
+    QJsonArray bindings;
+    QSet<QString> activeIds;
+    for (const Binding &binding : m_target) {
+        activeIds.insert(binding.id);
+        if (bindingFolder(binding.id) != folderId)
+            continue;
+        QJsonObject object;
+        addBinding(&object, binding, false);
+        object.insert(QStringLiteral("removed"), false);
+        if (const Binding *base = baseBinding(binding.id)) {
+            addBinding(&object, *base, true);
+        }
+        bindings.append(object);
+    }
+    for (const Binding &base : m_base) {
+        if (activeIds.contains(base.id) || bindingFolder(base.id) != folderId)
+            continue;
+        QJsonObject object;
+        addBinding(&object, base, false);
+        object.insert(QStringLiteral("removed"), true);
+        addBinding(&object, base, true);
+        bindings.append(object);
+    }
+
+    QJsonObject root;
+    root.insert(QStringLiteral("format"), QStringLiteral("chords-folder"));
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("name"), folderNameForId(folderId));
+    root.insert(QStringLiteral("bindings"), bindings);
+    const QByteArray data = QJsonDocument(root).toJson(QJsonDocument::Indented);
+
+    const QString path = file.toLocalFile();
+    QSaveFile output(path);
+    output.setDirectWriteFallback(false);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !output.open(QIODevice::WriteOnly)
+        || output.write(data) != data.size() || !output.commit()) {
+        setFolderError(tr("Could not save folder: %1")
+                           .arg(output.errorString().isEmpty() ? path : output.errorString()));
+        return false;
+    }
+    setFolderError({});
+    return true;
+}
+
+bool Backend::readFolderFile(const QString &path, QString *name, QList<FolderFileBinding> *entries,
+                             QString *error) const {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = tr("Could not open folder: %1").arg(file.errorString());
+        return false;
+    }
+    constexpr qint64 maxSize = 4 * 1024 * 1024;
+    const QByteArray data = file.read(maxSize + 1);
+    if (data.size() > maxSize) {
+        *error = tr("The folder file is damaged.");
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(data, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        *error = tr("The folder file is damaged.");
+        return false;
+    }
+    const QJsonObject root = document.object();
+    if (root.value(QStringLiteral("format")).toString() != QStringLiteral("chords-folder")) {
+        *error = tr("That is not a Chords folder file.");
+        return false;
+    }
+    const QJsonValue versionValue = root.value(QStringLiteral("version"));
+    if (!versionValue.isDouble()) {
+        *error = tr("The folder file is damaged.");
+        return false;
+    }
+    const int version = versionValue.toInt(-1);
+    if (version > 1) {
+        *error = tr("The folder file was made by a newer version of Chords.");
+        return false;
+    }
+    if (version != 1) {
+        *error = tr("The folder file is damaged.");
+        return false;
+    }
+    *name = root.value(QStringLiteral("name")).toString().trimmed();
+    if (name->isEmpty()) {
+        *error = tr("The folder file has no name.");
+        return false;
+    }
+    const QJsonValue listValue = root.value(QStringLiteral("bindings"));
+    if (!listValue.isArray()) {
+        *error = tr("The folder file is damaged.");
+        return false;
+    }
+    const QJsonArray list = listValue.toArray();
+    if (list.size() > 10000) {
+        *error = tr("The folder file is damaged.");
+        return false;
+    }
+
+    auto readString = [](const QJsonObject &object, const QString &field, bool optional, QString *value) {
+        const QJsonValue raw = object.value(field);
+        if (raw.isUndefined()) {
+            if (optional) {
+                value->clear();
+                return true;
+            }
+            return false;
+        }
+        if (!raw.isString())
+            return false;
+        *value = raw.toString();
+        return true;
+    };
+    auto readOptions = [](const QJsonValue &raw, QVariantMap *options) {
+        options->clear();
+        if (raw.isUndefined())
+            return true;
+        if (!raw.isObject())
+            return false;
+        const QJsonObject object = raw.toObject();
+        for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+            if (it.key().isEmpty())
+                return false;
+            const QJsonValue value = it.value();
+            if (value.isBool())
+                options->insert(it.key(), value.toBool());
+            else if (value.isDouble())
+                options->insert(it.key(), value.toDouble());
+            else if (value.isString())
+                options->insert(it.key(), value.toString());
+            else
+                return false;
+        }
+        return true;
+    };
+
+    entries->clear();
+    for (const QJsonValue &value : list) {
+        if (!value.isObject()) {
+            *error = tr("The folder file contains a shortcut Chords cannot read.");
+            return false;
+        }
+        const QJsonObject object = value.toObject();
+        auto parseBinding = [&](bool base, Binding *binding) {
+            const auto field = [base](const char *name) {
+                const QString suffix = QString::fromLatin1(name);
+                if (!base)
+                    return suffix;
+                return QStringLiteral("base") + suffix.left(1).toUpper() + suffix.mid(1);
+            };
+            QString rawKeys, rawDescription, rawKind, rawAction;
+            if (!readString(object, field("keys"), false, &rawKeys)
+                || !readString(object, field("description"), false, &rawDescription)
+                || !readString(object, field("actionKind"), false, &rawKind)
+                || !readString(object, field("action"), true, &rawAction))
+                return false;
+            if (!readOptions(object.value(field("options")), &binding->options))
+                return false;
+            QString canonical;
+            if (!parseChord(rawKeys, &canonical, nullptr) || !validateKeys(canonical).isEmpty())
+                return false;
+            const QString description = rawDescription.trimmed();
+            if (description.isEmpty())
+                return false;
+            const QString action = rawAction.trimmed();
+            if (rawKind == QStringLiteral("exec") || rawKind == QStringLiteral("lua")) {
+                if (action.isEmpty())
+                    return false;
+                if (rawKind == QStringLiteral("lua")
+                    && (action.contains(QLatin1Char('\n')) || action.contains(QLatin1Char('\r'))))
+                    return false;
+            } else if (rawKind == QStringLiteral("opaque")) {
+                if (!action.isEmpty())
+                    return false;
+            } else {
+                return false;
+            }
+            binding->keys = canonical;
+            binding->description = description;
+            binding->actionKind = rawKind;
+            binding->action = rawKind == QStringLiteral("opaque") ? QString() : action;
+            return true;
+        };
+
+        FolderFileBinding entry;
+        const QJsonValue removedValue = object.value(QStringLiteral("removed"));
+        if (!removedValue.isUndefined() && !removedValue.isBool()) {
+            *error = tr("The folder file contains a shortcut Chords cannot read.");
+            return false;
+        }
+        entry.removed = removedValue.toBool(false);
+        if (!parseBinding(false, &entry.binding)) {
+            *error = tr("The folder file contains a shortcut Chords cannot read.");
+            return false;
+        }
+        const bool hasBase = object.contains(QStringLiteral("baseKeys"))
+                             || object.contains(QStringLiteral("baseDescription"))
+                             || object.contains(QStringLiteral("baseActionKind"))
+                             || object.contains(QStringLiteral("baseAction"))
+                             || object.contains(QStringLiteral("baseOptions"));
+        if (hasBase) {
+            if (!parseBinding(true, &entry.base)) {
+                *error = tr("The folder file contains a shortcut Chords cannot read.");
+                return false;
+            }
+            entry.hasBase = true;
+        }
+        entries->append(entry);
+    }
+    return true;
+}
+
+QString Backend::importFolder(const QUrl &file) {
+    if (m_scanning) {
+        setFolderError(tr("Wait for Chords to finish reading your keybindings."));
+        return {};
+    }
+    if (!file.isLocalFile() || file.toLocalFile().isEmpty()) {
+        setFolderError(tr("Choose a local file."));
+        return {};
+    }
+    const QString path = file.toLocalFile();
+    QString name;
+    QList<FolderFileBinding> entries;
+    QString error;
+    if (!readFolderFile(path, &name, &entries, &error)) {
+        setFolderError(error);
+        return {};
+    }
+
+    struct Plan {
+        bool removed = false;
+        bool skip = false;
+        QString id;
+        Binding binding;
+        bool takesChord = false;
+    };
+    QSet<QString> claimed;
+    QSet<QString> taken;
+    for (const Binding &binding : m_base)
+        taken.insert(binding.id);
+    for (const Binding &binding : m_target)
+        taken.insert(binding.id);
+    int nextCustom = m_nextCustom;
+    auto allocateCustom = [&]() {
+        QString id;
+        do {
+            id = QStringLiteral("c%1").arg(nextCustom++);
+        } while (taken.contains(id) || claimed.contains(id));
+        taken.insert(id);
+        return id;
+    };
+    auto baseMatch = [&](const FolderFileBinding &entry) -> const Binding * {
+        if (!entry.hasBase)
+            return nullptr;
+        const Binding &wanted = entry.base;
+        for (const Binding &local : m_base)
+            if (sameBinding(local, wanted))
+                return &local;
+        for (const Binding &local : m_base)
+            if (canonicalKeys(local.keys) == canonicalKeys(wanted.keys) && local.description == wanted.description
+                && local.actionKind == wanted.actionKind && local.action == wanted.action)
+                return &local;
+        for (const Binding &local : m_base)
+            if (canonicalKeys(local.keys) == canonicalKeys(wanted.keys) && local.description == wanted.description
+                && local.actionKind == wanted.actionKind)
+                return &local;
+        if (!wanted.action.isEmpty()) {
+            for (const Binding &local : m_base)
+                if (local.description == wanted.description && local.actionKind == wanted.actionKind
+                    && local.action == wanted.action)
+                    return &local;
+        }
+        return nullptr;
+    };
+
+    QList<Plan> plans;
+    QSet<QString> desiredIds;
+    for (const FolderFileBinding &entry : entries) {
+        Plan plan;
+        plan.removed = entry.removed;
+        if (entry.removed) {
+            const Binding *base = baseMatch(entry);
+            if (!base || claimed.contains(base->id)) {
+                plan.skip = true;
+            } else {
+                plan.id = base->id;
+                claimed.insert(plan.id);
+            }
+            plans.append(plan);
+            continue;
+        }
+
+        QString candidate;
+        const Binding *base = baseMatch(entry);
+        if (base) {
+            candidate = base->id;
+        } else {
+            for (const Binding &local : m_target) {
+                if (claimed.contains(local.id) || !sameBinding(local, entry.binding))
+                    continue;
+                candidate = local.id;
+                break;
+            }
+            if (candidate.isEmpty() && entry.binding.actionKind != QStringLiteral("opaque")) {
+                for (const Binding &local : m_target) {
+                    if (claimed.contains(local.id) || local.description != entry.binding.description
+                        || local.actionKind != entry.binding.actionKind || local.action != entry.binding.action
+                        || local.options != entry.binding.options)
+                        continue;
+                    candidate = local.id;
+                    break;
+                }
+            }
+        }
+        if (candidate.isEmpty() || claimed.contains(candidate)) {
+            if (entry.binding.actionKind == QStringLiteral("opaque")) {
+                plan.skip = true;
+                plans.append(plan);
+                continue;
+            }
+            candidate = allocateCustom();
+        }
+        Binding desired = entry.binding;
+        desired.id = candidate;
+        if (desired.actionKind == QStringLiteral("opaque")) {
+            const Binding *localBase = baseBinding(candidate);
+            const bool matchesBase = localBase && localBase->actionKind == QStringLiteral("opaque")
+                                     && sameBinding(*localBase, desired);
+            bool matchesTarget = false;
+            const int existing = targetIndex(candidate);
+            if (existing >= 0 && m_target.at(existing).actionKind == QStringLiteral("opaque")
+                && sameBinding(m_target.at(existing), desired))
+                matchesTarget = true;
+            if (!matchesBase && !matchesTarget) {
+                plan.skip = true;
+                plans.append(plan);
+                continue;
+            }
+        }
+        plan.id = candidate;
+        plan.binding = desired;
+        const int existing = targetIndex(candidate);
+        if (existing < 0) {
+            plan.takesChord = true;
+        } else if (!sameBinding(m_target.at(existing), desired)) {
+            if (canonicalKeys(m_target.at(existing).keys) != canonicalKeys(desired.keys))
+                plan.takesChord = true;
+        }
+        claimed.insert(candidate);
+        desiredIds.insert(candidate);
+        plans.append(plan);
+    }
+
+    QList<Binding> working = m_target;
+    for (const Plan &plan : plans) {
+        if (plan.skip || plan.removed || !plan.takesChord)
+            continue;
+        const QString chord = canonicalKeys(plan.binding.keys);
+        for (int i = working.size() - 1; i >= 0; --i) {
+            if (working.at(i).id != plan.id && !desiredIds.contains(working.at(i).id)
+                && canonicalKeys(working.at(i).keys) == chord)
+                working.removeAt(i);
+        }
+    }
+    for (const Plan &plan : plans) {
+        if (plan.skip || plan.removed)
+            continue;
+        int index = -1;
+        for (int i = 0; i < working.size(); ++i)
+            if (working.at(i).id == plan.id) {
+                index = i;
+                break;
+            }
+        if (index >= 0)
+            working[index] = plan.binding;
+        else
+            working.append(plan.binding);
+    }
+    for (const Plan &plan : plans) {
+        if (plan.skip || !plan.removed || desiredIds.contains(plan.id))
+            continue;
+        for (int i = working.size() - 1; i >= 0; --i)
+            if (working.at(i).id == plan.id)
+                working.removeAt(i);
+    }
+
+    QString folderName = uniqueFolderName(name);
+    int nextFolder = m_nextFolder;
+    QString folderId;
+    do {
+        folderId = QStringLiteral("f%1").arg(nextFolder++);
+    } while (folderIndex(folderId) >= 0);
+    QList<Folder> folders = m_folders;
+    folders.append({folderId, folderName});
+    QHash<QString, QString> assignments = m_bindingFolders;
+    QHash<QString, QString> fingerprints = m_bindingFingerprints;
+    for (const Plan &plan : plans) {
+        if (plan.skip || plan.id.isEmpty())
+            continue;
+        assignments.insert(plan.id, folderId);
+        QString fingerprint;
+        if (const Binding *base = baseBinding(plan.id)) {
+            fingerprint = bindingFingerprint(*base);
+        } else {
+            for (const Binding &binding : working)
+                if (binding.id == plan.id) {
+                    fingerprint = bindingFingerprint(binding);
+                    break;
+                }
+        }
+        if (fingerprint.isEmpty())
+            fingerprints.remove(plan.id);
+        else
+            fingerprints.insert(plan.id, fingerprint);
+    }
+    if (!writeFoldersFile(folders, assignments, fingerprints))
+        return {};
+
+    const bool targetChanged = !sameSet(working, m_target);
+    m_folders = folders;
+    m_nextFolder = nextFolder;
+    m_bindingFolders = assignments;
+    m_bindingFingerprints = fingerprints;
+    m_foldersDirty = false;
+    if (targetChanged) {
+        pushUndo();
+        m_target = working;
+        m_nextCustom = nextCustom;
+    }
+    clearEditError();
+    setFolderError({});
+    afterEdit();
+    return folderId;
+}
+
 QString Backend::validateKeys(const QString &keys) const {
     QString canonical, error;
     if (!parseChord(keys, &canonical, &error))
@@ -1498,7 +1987,10 @@ QString Backend::generateBlock(QString *problem) const {
     for (const Binding &binding : m_base)
         baseByChord[canonicalKeys(binding.keys)].append(binding);
 
-    QMap<QString, QStringList> overrides;
+    // Every unbind comes before any bind: moving a shortcut to a chord that
+    // sorts earlier must not leave its old chord in place while the new bind
+    // is read, or the binding would look like a second custom shortcut.
+    QMap<QString, QStringList> unbindsByChord, bindsByChord;
     QSet<QString> chords;
     for (const QString &chord : targetOrder)
         chords.insert(chord);
@@ -1536,7 +2028,6 @@ QString Backend::generateBlock(QString *problem) const {
                 return {};
             }
         }
-        QStringList lines;
         QStringList unbinds;
         for (const Binding &binding : base) {
             if (!unbinds.contains(binding.keys))
@@ -1545,7 +2036,7 @@ QString Backend::generateBlock(QString *problem) const {
         if (unbinds.isEmpty())
             unbinds << chord;
         for (const QString &keys : unbinds)
-            lines << QStringLiteral("hl.unbind(%1)").arg(luaQuote(keys));
+            unbindsByChord[chord] << QStringLiteral("hl.unbind(%1)").arg(luaQuote(keys));
         for (const Binding &binding : wanted) {
             const QString expression = actionExpression(binding);
             if (expression.isEmpty())
@@ -1555,17 +2046,20 @@ QString Backend::generateBlock(QString *problem) const {
             if (!options.isEmpty())
                 call += QStringLiteral(", ") + options;
             call += QStringLiteral(") -- id:") + binding.id;
-            lines << call;
+            bindsByChord[chord] << call;
         }
-        overrides.insert(chord, lines);
     }
-    if (overrides.isEmpty())
+    if (unbindsByChord.isEmpty() && bindsByChord.isEmpty())
         return {};
 
     QString block;
     block += kBlockStart + QLatin1Char('\n');
     block += QStringLiteral("-- Managed by Chords: use the app to change these shortcuts. Lines outside this block are left alone.\n");
-    for (auto it = overrides.constBegin(); it != overrides.constEnd(); ++it) {
+    for (auto it = unbindsByChord.constBegin(); it != unbindsByChord.constEnd(); ++it) {
+        for (const QString &line : it.value())
+            block += line + QLatin1Char('\n');
+    }
+    for (auto it = bindsByChord.constBegin(); it != bindsByChord.constEnd(); ++it) {
         for (const QString &line : it.value())
             block += line + QLatin1Char('\n');
     }

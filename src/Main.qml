@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import "keylabels.js" as KeyLabels
 import "keycode.js" as KeyCode
@@ -104,9 +105,11 @@ ApplicationWindow {
     // the recorder is listening.
     readonly property bool fieldFocused: win.fieldFocusCount > 0
     readonly property bool typing: win.fieldFocused || win.recording
-    readonly property bool modalOpen: help.opened || quitDialog.opened || folderDialog.opened
+    readonly property bool fileDialogOpen: folderSaveDialog.visible || folderOpenDialog.visible
+    readonly property bool modalOpen: help.opened || quitDialog.opened || folderDialog.opened || win.fileDialogOpen
     readonly property bool canSingleKey: !win.typing && !win.modalOpen
     readonly property bool commandKeys: !win.recording && !help.opened && !quitDialog.opened && !folderDialog.opened
+                                        && !win.fileDialogOpen
 
     function findBinding(id) {
         if (id === "")
@@ -620,6 +623,46 @@ ApplicationWindow {
         win.refreshShown()
     }
 
+    function openSaveFolderDialog() {
+        if (backend.scanning || win.folderFilter === "all" || !win.folderExists(win.folderFilter))
+            return
+        win.cancelRecording()
+        if (!win.commitPendingFields())
+            return
+        backend.clearFolderError()
+        folderSaveDialog.currentFile = backend.suggestedFolderFile(win.folderFilter)
+        folderSaveDialog.open()
+    }
+
+    function saveFolderFile() {
+        if (backend.scanning || win.folderFilter === "all")
+            return
+        backend.exportFolder(win.folderFilter, folderSaveDialog.selectedFile)
+    }
+
+    function openFolderFileDialog() {
+        if (backend.scanning)
+            return
+        win.cancelRecording()
+        if (!win.commitPendingFields())
+            return
+        backend.clearFolderError()
+        folderOpenDialog.open()
+    }
+
+    function openFolderFile(fileUrl) {
+        if (backend.scanning)
+            return
+        let id = backend.importFolder(fileUrl)
+        if (id === "")
+            return
+        win.cancelRecording()
+        win.filterChanged = false
+        win.folderFilter = id
+        win.refreshShown()
+        keyCatcher.forceActiveFocus()
+    }
+
     // ------------------------------------------------------------------
     // Recording a shortcut
 
@@ -814,8 +857,8 @@ ApplicationWindow {
     // Window-level keys. Everything single-key is off while typing.
 
     Shortcut { sequence: "Q"; enabled: win.canSingleKey; onActivated: win.quitRequested() }
-    Shortcut { sequence: "?"; enabled: !win.typing && !quitDialog.opened; onActivated: win.toggleHelp() }
-    Shortcut { sequence: "Escape"; enabled: !win.typing; onActivated: win.escapeAction() }
+    Shortcut { sequence: "?"; enabled: !win.typing && !quitDialog.opened && !win.fileDialogOpen; onActivated: win.toggleHelp() }
+    Shortcut { sequence: "Escape"; enabled: !win.typing && !win.fileDialogOpen; onActivated: win.escapeAction() }
 
     Shortcut { sequence: "Space"; enabled: win.canSingleKey; onActivated: win.primaryAction() }
     Shortcut { sequence: "N"; enabled: win.canSingleKey; onActivated: win.newDraft() }
@@ -877,10 +920,11 @@ ApplicationWindow {
             // The help popup does not take focus, so these arrive here even
             // while it is open. The text check keeps '?' working on layouts
             // where it is not Shift+Slash.
-            if ((event.text === "?" || event.key === Qt.Key_Question) && !win.typing && !quitDialog.opened) {
+            if ((event.text === "?" || event.key === Qt.Key_Question) && !win.typing && !quitDialog.opened
+                    && !win.fileDialogOpen) {
                 win.toggleHelp()
                 event.accepted = true
-            } else if (event.key === Qt.Key_Escape && help.opened) {
+            } else if (event.key === Qt.Key_Escape && help.opened && !win.fileDialogOpen) {
                 help.close()
                 event.accepted = true
             } else if (help.opened && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
@@ -1262,6 +1306,8 @@ ApplicationWindow {
                         onPicked: function(folderId) { win.setFolderFilter(folderId) }
                         onNewFolder: win.openNewFolderDialog()
                         onEditFolder: win.openEditFolderDialog()
+                        onSaveFolder: win.openSaveFolderDialog()
+                        onOpenFolder: win.openFolderFileDialog()
                     }
                     Item { Layout.fillWidth: true }
                     FilterTab {
@@ -2287,6 +2333,28 @@ ApplicationWindow {
             }
             }
         }
+    }
+
+    // Save a folder's shortcuts to a file, or open a shared folder file.
+    FileDialog {
+        id: folderSaveDialog
+        objectName: "folderSaveDialog"
+        title: qsTr("Save folder to file")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("Chords folder files (*.json)")]
+        defaultSuffix: "json"
+        onAccepted: win.saveFolderFile()
+        onVisibleChanged: if (!visible) keyCatcher.forceActiveFocus()
+    }
+
+    FileDialog {
+        id: folderOpenDialog
+        objectName: "folderOpenDialog"
+        title: qsTr("Open folder from file")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("Chords folder files (*.json)")]
+        onAccepted: win.openFolderFile(folderOpenDialog.selectedFile)
+        onVisibleChanged: if (!visible) keyCatcher.forceActiveFocus()
     }
 
     // Create or edit a folder.

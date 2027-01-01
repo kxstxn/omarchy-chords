@@ -6,6 +6,7 @@
 #include <QProcess>
 #include <QString>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -86,6 +87,10 @@ public:
     Q_INVOKABLE bool renameFolder(const QString &id, const QString &name);
     Q_INVOKABLE bool removeFolder(const QString &id);
     Q_INVOKABLE bool setBindingFolder(const QString &bindingId, const QString &folderId);
+    // Folder files let people share a folder's shortcuts with someone else.
+    Q_INVOKABLE bool exportFolder(const QString &folderId, const QUrl &file);
+    Q_INVOKABLE QString importFolder(const QUrl &file);
+    Q_INVOKABLE QString suggestedFolderFile(const QString &folderId) const;
 
 public slots:
     void setLanguage(const QString &language);
@@ -118,6 +123,12 @@ private:
     struct Folder {
         QString id;
         QString name;
+    };
+    struct FolderFileBinding {
+        Binding binding;
+        bool removed = false;
+        bool hasBase = false;
+        Binding base;
     };
     struct Op {
         bool bind = false;
@@ -152,6 +163,8 @@ private:
     void setReloadError(const QString &message);
     void setFolderError(const QString &message);
     void loadFolders();
+    bool readFolderFile(const QString &path, QString *name, QList<FolderFileBinding> *entries, QString *error) const;
+    QString uniqueFolderName(const QString &name) const;
     bool writeFoldersFile(const QList<Folder> &folders, const QHash<QString, QString> &assignments,
                           const QHash<QString, QString> &fingerprints);
     void reconcileFolders();

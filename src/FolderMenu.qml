@@ -19,6 +19,8 @@ AbstractButton {
     signal picked(string folderId)
     signal newFolder()
     signal editFolder()
+    signal saveFolder()
+    signal openFolder()
 
     readonly property bool custom: currentId !== "all" && currentId !== "default"
     readonly property string currentName: {
@@ -197,6 +199,41 @@ AbstractButton {
                 onClicked: {
                     menu.close()
                     control.editFolder()
+                }
+            }
+
+            Rectangle {
+                visible: control.showManage
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                Layout.bottomMargin: 4
+                implicitHeight: 1
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+            }
+
+            FolderMenuItem {
+                objectName: "saveFolderButton"
+                Layout.fillWidth: true
+                visible: control.showManage && control.currentId !== "all"
+                label: qsTr("Save folder to file…")
+                showCount: false
+                command: true
+                onClicked: {
+                    menu.close()
+                    control.saveFolder()
+                }
+            }
+
+            FolderMenuItem {
+                objectName: "openFolderButton"
+                Layout.fillWidth: true
+                visible: control.showManage
+                label: qsTr("Open folder from file…")
+                showCount: false
+                command: true
+                onClicked: {
+                    menu.close()
+                    control.openFolder()
                 }
             }
         }

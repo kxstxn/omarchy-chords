@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -1130,13 +1131,248 @@ private slots:
         QCOMPARE(oldSlot.value("folder").toString(), QString("default"));
     }
 
+    void foldersExportAndImportShareSettings() {
+        QTemporaryDir files;
+        const QString folderFile = files.filePath("work folder.json");
+        World source;
+        QVERIFY(source.setUp());
+        Backend first(source.home, source.omarchy, source.lua, source.hyprctl);
+        waitForScan(first);
+        const QByteArray sourceBefore = readAll(source.bindingsFile());
+
+        const QString work = first.addFolder(" Work / Apps ");
+        QVERIFY(!work.isEmpty());
+        QVERIFY(QUrl(first.suggestedFolderFile(work)).toLocalFile().endsWith("Work - Apps.json"));
+        const QString terminal = idFor(first, "Terminal", "SUPER + RETURN");
+        const QString full = idFor(first, "Full screen");
+        const QString close = idFor(first, "Close window");
+        QVERIFY(!terminal.isEmpty() && !full.isEmpty() && !close.isEmpty());
+        QVERIFY(first.changeDescription(terminal, "Shell"));
+        QVERIFY(first.changeCommand(terminal, "foot"));
+        QVERIFY(first.changeKeys(terminal, "super + shift + return"));
+        QVERIFY(first.setBindingFolder(terminal, work));
+        QVERIFY(first.changeKeys(full, "super + alt + f"));
+        QVERIFY(first.setBindingFolder(full, work));
+        const QString custom = first.addBinding("SUPER + ALT + K", "Run thing", "echo \"hi\"");
+        QVERIFY(!custom.isEmpty());
+        QVERIFY(first.setBindingFolder(custom, work));
+        QVERIFY(first.removeBinding(close));
+        QVERIFY(first.setBindingFolder(close, work));
+
+        // Exporting writes only the chosen file; folders and bindings.lua stay put.
+        QVERIFY(first.exportFolder(work, QUrl::fromLocalFile(folderFile)));
+        QCOMPARE(first.folderError(), QString());
+        QVERIFY(QFileInfo::exists(folderFile));
+        QCOMPARE(readAll(source.bindingsFile()), sourceBefore);
+        QVERIFY(first.dirty());
+        const QJsonObject exported = QJsonDocument::fromJson(readAll(folderFile)).object();
+        QCOMPARE(exported.value("format").toString(), QString("chords-folder"));
+        QCOMPARE(exported.value("version").toInt(), 1);
+        QCOMPARE(exported.value("name").toString(), QString("Work / Apps"));
+        const QJsonArray exportedBindings = exported.value("bindings").toArray();
+        QCOMPARE(exportedBindings.size(), 4);
+        bool sawShell = false;
+        for (const QJsonValue &value : exportedBindings) {
+            const QJsonObject object = value.toObject();
+            if (object.value("description").toString() != "Shell")
+                continue;
+            sawShell = true;
+            QVERIFY(object.contains("keys"));
+            QVERIFY(object.contains("actionKind"));
+            QVERIFY(object.contains("action"));
+            QVERIFY(object.contains("options"));
+            QVERIFY(object.contains("removed"));
+            QVERIFY(object.contains("baseKeys"));
+            QVERIFY(object.contains("baseDescription"));
+            QVERIFY(object.contains("baseActionKind"));
+            QVERIFY(object.contains("baseAction"));
+            QVERIFY(object.contains("baseOptions"));
+        }
+        QVERIFY(sawShell);
+
+        // Opening it on another install adds a folder even if a name collides,
+        // and applies the shared shortcuts to the working copy only.
+        World target;
+        QVERIFY(target.setUp());
+        Backend second(target.home, target.omarchy, target.lua, target.hyprctl);
+        waitForScan(second);
+        const QString existing = second.addFolder("Work / Apps");
+        QVERIFY(!existing.isEmpty());
+        const QByteArray receiverBefore = readAll(target.bindingsFile());
+        const int beforeList = second.bindings().size();
+        const QVariantList beforeFolders = second.folders();
+        const QString imported = second.importFolder(QUrl::fromLocalFile(folderFile));
+        QVERIFY(!imported.isEmpty());
+        QVERIFY(imported != existing);
+        QCOMPARE(second.folderError(), QString());
+        QCOMPARE(second.bindings().size(), beforeList + 1);
+        QCOMPARE(second.folders().size(), beforeFolders.size() + 1);
+        QString importedName;
+        QVariantMap importedFolder;
+        for (const QVariant &value : second.folders())
+            if (value.toMap().value("id").toString() == imported) {
+                importedFolder = value.toMap();
+                importedName = importedFolder.value("name").toString();
+            }
+        QCOMPARE(importedName, QString("Work / Apps (2)"));
+        QCOMPARE(importedFolder.value("count").toInt(), 4);
+
+        const QString shell = idFor(second, "Shell", "SUPER + SHIFT + RETURN");
+        QVERIFY(!shell.isEmpty());
+        QCOMPARE(bindingById(second, shell).value("action").toString(), QString("foot"));
+        QCOMPARE(bindingById(second, shell).value("state").toString(), QString("modified"));
+        QCOMPARE(bindingById(second, shell).value("folder").toString(), imported);
+
+        const QString customAfter = idFor(second, "Run thing", "SUPER + ALT + K");
+        QVERIFY(!customAfter.isEmpty());
+        QCOMPARE(bindingById(second, customAfter).value("action").toString(), QString("echo \"hi\""));
+        QCOMPARE(bindingById(second, customAfter).value("state").toString(), QString("custom"));
+        QCOMPARE(bindingById(second, customAfter).value("folder").toString(), imported);
+
+        const QString fullAfter = idFor(second, "Full screen");
+        QVERIFY(!fullAfter.isEmpty());
+        QCOMPARE(bindingById(second, fullAfter).value("keys").toString(), QString("SUPER + ALT + F"));
+        QCOMPARE(bindingById(second, fullAfter).value("actionKind").toString(), QString("lua"));
+        QVERIFY(bindingById(second, fullAfter).value("action").toString().contains("hl.dsp.window.fullscreen"));
+        QCOMPARE(bindingById(second, fullAfter).value("state").toString(), QString("modified"));
+        QCOMPARE(bindingById(second, fullAfter).value("folder").toString(), imported);
+
+        const QString closeAfter = idFor(second, "Close window");
+        QVERIFY(!closeAfter.isEmpty());
+        QCOMPARE(stateOf(second, closeAfter), QString("removed"));
+        QCOMPARE(bindingById(second, closeAfter).value("folder").toString(), imported);
+
+        QVERIFY(second.dirty());
+        QCOMPARE(readAll(target.bindingsFile()), receiverBefore);
+        // The existing folder and its contents survive.
+        QString existingName;
+        for (const QVariant &value : second.folders())
+            if (value.toMap().value("id").toString() == existing)
+                existingName = value.toMap().value("name").toString();
+        QCOMPARE(existingName, QString("Work / Apps"));
+
+        // Import is one undoable edit in memory until Save writes bindings.lua.
+        second.undo();
+        QVERIFY(!second.dirty());
+        QCOMPARE(stateOf(second, closeAfter), QString("default"));
+        QCOMPARE(stateOf(second, shell), QString("default"));
+        QCOMPARE(bindingById(second, fullAfter).value("keys").toString(), QString("SUPER + F"));
+        QVERIFY(second.canRedo());
+        second.redo();
+        QVERIFY(second.dirty());
+        QCOMPARE(stateOf(second, closeAfter), QString("removed"));
+
+        second.save();
+        QCOMPARE(second.saveError(), QString());
+        QTRY_VERIFY(lines(target.calls()) >= 2);
+        QVERIFY(QString::fromUtf8(readAll(target.bindingsFile())).contains("Run thing"));
+        Backend third(target.home, target.omarchy, target.lua, target.hyprctl);
+        waitForScan(third);
+        QCOMPARE(bindingById(third, shell).value("folder").toString(), imported);
+        QCOMPARE(bindingById(third, customAfter).value("folder").toString(), imported);
+        QCOMPARE(bindingById(third, fullAfter).value("folder").toString(), imported);
+        QCOMPARE(stateOf(third, shell), QString("modified"));
+        QCOMPARE(stateOf(third, closeAfter), QString("removed"));
+        QCOMPARE(stateOf(third, customAfter), QString("custom"));
+        QVERIFY(!third.dirty());
+
+        // An imported folder can be saved again and shared further.
+        const QString again = files.filePath("again.json");
+        QVERIFY(third.exportFolder(imported, QUrl::fromLocalFile(again)));
+        QVERIFY(QFileInfo::exists(again));
+        QCOMPARE(QJsonDocument::fromJson(readAll(again)).object().value("name").toString(),
+                 QString("Work / Apps (2)"));
+
+        // Bad export choices report why and write nothing.
+        const QString bad = files.filePath("bad.json");
+        QVERIFY(!third.exportFolder("all", QUrl::fromLocalFile(bad)));
+        QCOMPARE(third.folderError(), QString("That folder no longer exists."));
+        third.clearFolderError();
+        QVERIFY(!third.exportFolder("f999", QUrl::fromLocalFile(bad)));
+        QVERIFY(third.folderError().contains("no longer exists"));
+        third.clearFolderError();
+        QVERIFY(!third.exportFolder("default", QUrl("https://example.com/folder.json")));
+        QCOMPARE(third.folderError(), QString("Choose a local file."));
+        third.clearFolderError();
+        QVERIFY(!third.exportFolder("default", QUrl::fromLocalFile(files.path())));
+        QVERIFY(third.folderError().contains("Could not save folder"));
+        QVERIFY(!QFileInfo::exists(bad));
+    }
+
+    void folderFilesRejectBrokenInput() {
+        World w;
+        QVERIFY(w.setUp());
+        Backend backend(w.home, w.omarchy, w.lua, w.hyprctl);
+        waitForScan(backend);
+        const QByteArray beforeBindings = readAll(w.bindingsFile());
+        const QVariantList beforeList = backend.bindings();
+        QTemporaryDir files;
+
+        auto rejects = [&](const QByteArray &contents, const QString &message) {
+            const QString path = files.filePath("try.json");
+            QVERIFY(write(path, contents));
+            QCOMPARE(backend.importFolder(QUrl::fromLocalFile(path)), QString());
+            QCOMPARE(backend.folderError(), message);
+            backend.clearFolderError();
+            QCOMPARE(backend.folders().size(), 1);
+            QCOMPARE(backend.bindings(), beforeList);
+            QCOMPARE(readAll(w.bindingsFile()), beforeBindings);
+            QVERIFY(!backend.dirty());
+        };
+        rejects("{not json", "The folder file is damaged.");
+        rejects("{\"hello\": 1}", "That is not a Chords folder file.");
+        rejects("{\"format\": \"chords-folder\", \"version\": 2, \"name\": \"Future\", \"bindings\": []}",
+                "The folder file was made by a newer version of Chords.");
+        rejects("{\"format\": \"chords-folder\", \"version\": 1, \"name\": \" \", \"bindings\": []}",
+                "The folder file has no name.");
+        rejects("{\"format\": \"chords-folder\", \"version\": 1, \"name\": \"Bad\", \"bindings\": [{}]}",
+                "The folder file contains a shortcut Chords cannot read.");
+        rejects("{\"format\": \"chords-folder\", \"version\": 1, \"name\": \"Bad\", \"bindings\": ["
+                "{\"keys\": \"NOPE\", \"description\": \"Bad\", \"actionKind\": \"exec\", \"action\": \"true\"}]}",
+                "The folder file contains a shortcut Chords cannot read.");
+        rejects("{\"format\": \"chords-folder\", \"version\": 1, \"name\": \"Bad\", \"bindings\": ["
+                "{\"keys\": \"SUPER + F + G\", \"description\": \"Bad\", \"actionKind\": \"exec\", \"action\": \"true\"}]}",
+                "The folder file contains a shortcut Chords cannot read.");
+
+        QCOMPARE(backend.importFolder(QUrl::fromLocalFile(files.filePath("missing.json"))), QString());
+        QVERIFY(backend.folderError().contains("Could not open folder"));
+        backend.clearFolderError();
+        QCOMPARE(backend.importFolder(QUrl("https://example.com/folder.json")), QString());
+        QCOMPARE(backend.folderError(), QString("Choose a local file."));
+        backend.clearFolderError();
+
+        // A valid empty folder still gets added automatically and stays clean.
+        const QString empty = files.filePath("empty.json");
+        QVERIFY(write(empty, "{\"format\": \"chords-folder\", \"version\": 1, \"name\": \"Empty\", \"bindings\": []}"));
+        const QString id = backend.importFolder(QUrl::fromLocalFile(empty));
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(backend.folders().size(), 2);
+        QCOMPARE(backend.folders().at(1).toMap().value("name").toString(), QString("Empty"));
+        QCOMPARE(backend.folders().at(1).toMap().value("count").toInt(), 0);
+        QCOMPARE(backend.folderError(), QString());
+        QVERIFY(!backend.dirty());
+        QCOMPARE(readAll(w.bindingsFile()), beforeBindings);
+
+        // An opaque action this install does not have is skipped, not guessed.
+        const QString opaque = files.filePath("opaque.json");
+        QVERIFY(write(opaque, "{\"format\": \"chords-folder\", \"version\": 1, \"name\": \"Opaque\", \"bindings\": ["
+                             "{\"keys\": \"SUPER + ALT + U\", \"description\": \"Mystery\", "
+                             "\"actionKind\": \"opaque\", \"action\": \"\"}]}"));
+        const QString opaqueId = backend.importFolder(QUrl::fromLocalFile(opaque));
+        QVERIFY(!opaqueId.isEmpty());
+        QCOMPARE(backend.folders().at(2).toMap().value("name").toString(), QString("Opaque"));
+        QCOMPARE(backend.folders().at(2).toMap().value("count").toInt(), 0);
+        QVERIFY(!backend.dirty());
+        QCOMPARE(backend.bindings(), beforeList);
+    }
+
     // ------------------------------------------------------------------
     // The window
 
     void windowDrivesTheWholeApp() {
         World world;
         QVERIFY(world.setUp());
-        QTemporaryDir themeDir, langDir;
+        QTemporaryDir themeDir, langDir, folderFiles;
         Translator translator(langDir.path() + "/language");
         Theme theme(themeDir.path());
         Backend backend(world.home, world.omarchy, world.lua, world.hyprctl);
@@ -1190,8 +1426,10 @@ private slots:
             wait.start();
             while (wait.elapsed() < 5000) {
                 auto *popup = window->findChild<QObject *>(menuName);
-                if (popup && popup->property("opened").toBool())
+                if (popup && popup->property("opened").toBool()) {
+                    QTest::qWait(40);
                     return true;
+                }
                 QTest::qWait(10);
             }
             return false;
@@ -1684,6 +1922,34 @@ private slots:
         QTRY_VERIFY(find("folder_default") && find("folder_default")->isVisible());
         QTRY_COMPARE(find("folder_default")->property("count").toInt(), beforeFolders);
         clickItem(window, find("folder_default"));
+
+        // Folder files: saving is offered for a real folder, opening always.
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
+        QTRY_VERIFY(find("saveFolderButton") && find("saveFolderButton")->isVisible());
+        QTRY_VERIFY(find("openFolderButton") && find("openFolderButton")->isVisible());
+        QMetaObject::invokeMethod(window->findChild<QObject *>("folder_menu"), "close");
+        QTRY_VERIFY(!window->findChild<QObject *>("folder_menu")->property("opened").toBool());
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
+        QTRY_VERIFY(find("folder_all") && find("folder_all")->isVisible());
+        clickItem(window, find("folder_all"));
+        QTRY_COMPARE(window->property("folderFilter").toString(), QString("all"));
+        QVERIFY(openMenu("folderMenu", "folder_menu"));
+        QTRY_VERIFY(find("openFolderButton") && find("openFolderButton")->isVisible());
+        QVERIFY(!find("saveFolderButton")->isVisible());
+        QMetaObject::invokeMethod(window->findChild<QObject *>("folder_menu"), "close");
+        QTRY_VERIFY(!window->findChild<QObject *>("folder_menu")->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_C);
+        QTRY_VERIFY(window->property("filterChanged").toBool());
+
+        // Opening a shared folder selects it automatically and drops Changed.
+        const QString sharedPath = folderFiles.filePath("shared.json");
+        QVERIFY(write(sharedPath, "{\"format\": \"chords-folder\", \"version\": 1, \"name\": \"Shared\", \"bindings\": []}"));
+        QVERIFY(QMetaObject::invokeMethod(window, "openFolderFile",
+                                         Q_ARG(QVariant, QVariant::fromValue(QUrl::fromLocalFile(sharedPath)))));
+        const QString sharedFolder = backend.folders().last().toMap().value("id").toString();
+        QTRY_COMPARE(window->property("folderFilter").toString(), sharedFolder);
+        QCOMPARE(window->property("filterChanged").toBool(), false);
+        QCOMPARE(listCount(), 0);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
